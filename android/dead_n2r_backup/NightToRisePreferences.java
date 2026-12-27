@@ -65,9 +65,11 @@ public class NightToRisePreferences {
     private static final String K_SLEEP_DURATION_MIN  = "sleepGuardDurationMinutes";
 
     private final SharedPreferences sp;
+    private final Context appCtx;
 
     public NightToRisePreferences(Context ctx) {
-        this.sp = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this.appCtx = ctx.getApplicationContext();
+        this.sp = this.appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     public void saveJsonConfig(String json) throws Exception {
@@ -124,6 +126,9 @@ public class NightToRisePreferences {
         if (strictUntil != null && !strictUntil.isEmpty() && !"null".equals(strictUntil)) {
             try { e.putLong(K_STRICT_UNTIL_MS, java.time.Instant.parse(strictUntil).toEpochMilli()); }
             catch (Throwable ignored) { e.remove(K_STRICT_UNTIL_MS); }
+            // Raise (never lower) the tamper mirror for this deadline.
+            try { mirrorStrictLock(java.time.Instant.parse(strictUntil).toEpochMilli()); }
+            catch (Throwable ignored) {}
         } else {
             e.remove(K_STRICT_UNTIL_MS);
         }
@@ -194,7 +199,24 @@ public class NightToRisePreferences {
     public long    riseAlarmMs()      { return sp.getLong(K_RISE_ALARM_MS, 0L); }
     public long    strictLockedUntilMs() { return sp.getLong(K_STRICT_UNTIL_MS, 0L); }
     /** Native-side enforcement: reject settings writes while the 24h commit runs. */
-    public boolean strictSettingsLocked() { return strictMode() && strictLockedUntilMs() > System.currentTimeMillis(); }
+    public boolean strictSettingsLocked() {
+        long now = System.currentTimeMillis();
+        // The tamper mirror wins: settings stay locked until the mirrored
+        // morning deadline passes, whatever the JS layer sends.
+        if (strictMirrorUntilMs() > now) return true;
+        if (!strictMode()) return false;
+        if (strictLockedUntilMs() > now) return true;
+        try {
+            NightToRiseManager mgr = NightToRiseManager.get(appCtx);
+            if (mgr != null) {
+                NightToRiseManager.Decision d = mgr.decide(System.currentTimeMillis(), "probe");
+                if (d.phase == NightToRiseManager.Phase.SLEEP_LOCK || d.phase == NightToRiseManager.Phase.RISE_LOCK) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
     public int     alarmRampSeconds() { return sp.getInt(K_RAMP_SECONDS, 45); }
     public String  chronotype()       { return sp.getString(K_CHRONOTYPE, ""); }
 
@@ -249,6 +271,37 @@ public class NightToRisePreferences {
     public void requestStrictUnlock()     { sp.edit().putLong(K_STRICT_REQ_TS, System.currentTimeMillis()).apply(); }
     public void clearStrictUnlockRequest(){ sp.edit().remove(K_STRICT_REQ_TS).apply(); }
 
+    // ==========================================================
+    // STRICT MODE TAMPER MIRROR — a second prefs file that
+    // saveJsonConfig() can never shorten. Even a forged config or an
+    // edited main prefs file cannot release the lock before its stored
+    // morning time passes.
+    // ==========================================================
+    private static final String MIRROR_PREFS = "n2r_strict_mirror";
+    private static final String K_MIRROR_STRICT_UNTIL = "strictLockedUntilMs";
+
+    private SharedPreferences strictMirror() {
+        return appCtx.getSharedPreferences(MIRROR_PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** Raises the mirrored strict-lock deadline; never lowers it. */
+    public void mirrorStrictLock(long untilMs) {
+        if (untilMs <= 0L) return;
+        SharedPreferences m = strictMirror();
+        long current = m.getLong(K_MIRROR_STRICT_UNTIL, 0L);
+        if (untilMs > current) m.edit().putLong(K_MIRROR_STRICT_UNTIL, untilMs).apply();
+    }
+
+    /** Mirrored deadline; 0 when expired (expiry also clears it). */
+    public long strictMirrorUntilMs() {
+        long until = strictMirror().getLong(K_MIRROR_STRICT_UNTIL, 0L);
+        if (until > 0L && until <= System.currentTimeMillis()) {
+            strictMirror().edit().remove(K_MIRROR_STRICT_UNTIL).apply();
+            return 0L;
+        }
+        return until;
+    }
+
     /** Called by NightToRiseBlockActivity when the user taps "Emergency unlock". */
     public void recordPendingBreak() {
         sp.edit().putLong(K_PENDING_BREAK_TS, System.currentTimeMillis()).apply();
@@ -267,6 +320,8 @@ public class NightToRisePreferences {
      */
     public void emergencyDisable() {
         sp.edit().putBoolean(K_ENABLED, false).apply();
+        // The kill switch must always work: clear the strict mirror too.
+        strictMirror().edit().remove(K_MIRROR_STRICT_UNTIL).apply();
     }
 
     // ==========================================================

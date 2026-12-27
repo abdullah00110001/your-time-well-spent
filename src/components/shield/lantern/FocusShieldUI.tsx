@@ -1,3 +1,4 @@
+import { ShieldAllianceHome } from '../groups/ShieldAllianceHome';
 /**
  * ============================================================================
  * FOCUS SHIELD — "THE LANTERN KEEPER"  (design rationale)
@@ -56,6 +57,14 @@ import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
 import { useScreenTime } from '@/hooks/useScreenTime';
 import { AegisRings, AegisLegend, LatticePanel, type AegisArc } from './AegisRings';
+import { SealedProvider } from '../sealed/store';
+import { SealedCard } from '../sealed/SealedCard';
+import { SealedOverlay } from '../sealed/SealedOverlay';
+import { DemoPanel } from '../sealed/DemoPanel';
+import { ModesProfiles } from '../sealed/ModesProfiles';
+import { ReportsSealed } from '../sealed/ReportsSealed';
+import { GroupsSealed } from '../sealed/GroupsSealed';
+import { LifeosGroupsHome } from '@/components/groups/LifeosGroupsHome';
 
 /* ------------------------------------------------------------------ utils */
 
@@ -131,7 +140,7 @@ function Reservoir({ level, usedMinutes, budgetMinutes }: ReservoirProps) {
           {Math.round(clamped * 100)}
           <span className="text-xl text-muted-foreground">%</span>
         </span>
-        <span className="lantern-label mt-2 !mb-0">oil remaining</span>
+        <span className="lantern-label mt-2 !mb-0">focus budget remaining</span>
         <span className="mt-2 font-mono text-xs tabular-nums text-muted-foreground">
           {fmt(usedMinutes)} burned / {fmt(budgetMinutes)}
         </span>
@@ -345,8 +354,13 @@ function HomeScreen({
         </div>
       </LatticePanel>
 
-      {/* ------------------------------------------------ quick blocking controls */}
+      {/* --------------------------------------------- sealed hours (own card) */}
       <LatticePanel index={1}>
+        <SealedCard />
+      </LatticePanel>
+
+      {/* ------------------------------------------------ quick blocking controls */}
+      <LatticePanel index={2}>
         <h2 className="lantern-label">Guard the doors</h2>
         <div className="-mx-1 divide-y divide-border">
           {[
@@ -420,46 +434,6 @@ function HomeScreen({
           </div>
         </div>
       </LatticePanel>
-
-      <div className="grid grid-cols-1 gap-3">
-        <LatticePanel index={1}>
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="lantern-label !mb-0">Where the oil went</h2>
-            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {fmt(totalScreenTimeMinutes)}
-            </span>
-          </div>
-          <BurnLine segments={segments} />
-        </LatticePanel>
-
-        <LatticePanel index={2}>
-          <h2 className="lantern-label">Brightest wicks</h2>
-          <div className="divide-y divide-border">
-            {top.map((a, i) => (
-              <WickRow key={a.packageName} name={a.appName} minutes={a.usageMinutes} max={max} rank={i + 1} />
-            ))}
-          </div>
-          <button
-            onClick={onOpenReports}
-            className="mt-3 flex w-full items-center justify-between rounded-lg bg-muted/60 px-3 py-2.5 text-sm font-semibold text-foreground"
-          >
-            See the full ledger
-            <ChevronRight className="h-4 w-4 text-muted-foreground" />
-          </button>
-        </LatticePanel>
-      </div>
-
-      <button
-        onClick={onOpenModes}
-        className="shield-tap shield-plate flex w-full items-center gap-3 px-4 py-4 text-left"
-      >
-        <ShieldCheck className="h-5 w-5 shrink-0 text-primary" />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-foreground">Raise another layer</p>
-          <p className="text-xs text-muted-foreground">Focus, Sleep or a sealed watch</p>
-        </div>
-        <ChevronRight className="h-4 w-4 text-muted-foreground" />
-      </button>
     </div>
   );
 }
@@ -726,7 +700,9 @@ export function FocusShieldUI({
   groupsSlot,
   settingsSlot,
 }: FocusShieldUIProps) {
+  const [groupsSubTab, setGroupsSubTab] = useState<'circle' | 'browse'>('circle');
   return (
+    <SealedProvider>
     <div className="lantern shield-os min-h-screen bg-background pb-28">
       <header className="sticky top-0 z-40 border-b border-border bg-background/85 px-4 pb-3 pt-[max(env(safe-area-inset-top),0.75rem)] backdrop-blur-xl">
         <div className="flex items-center gap-3">
@@ -740,7 +716,7 @@ export function FocusShieldUI({
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-bold text-foreground">Focus Shield</h1>
-            <p className="lantern-label !mb-0">containment field</p>
+            <p className="text-xs text-muted-foreground font-medium">Focus & App Protection</p>
           </div>
 
           <div className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5">
@@ -769,23 +745,18 @@ export function FocusShieldUI({
           />
         )}
         {activeTab === 'modes' && (
-          <ModesScreen mode={mode} busy={modeBusy} onToggle={onToggleMode} onStrict={onToggleStrict} />
-        )}
-        {activeTab === 'reports' && <ReportsScreen />}
-        {activeTab === 'groups' && (
-          <div className="space-y-4">
-            <div className="pt-1">
-              <p className="lantern-label">The circle</p>
-              <h1 className="text-xl font-bold text-foreground">Keepers who watch with you</h1>
-            </div>
-            {groupsSlot}
-          </div>
-        )}
+          <div className="space-y-6"><ModesProfiles />
+          <ModesScreen mode={mode} busy={modeBusy} onToggle={onToggleMode} onStrict={onToggleStrict} /></div>) }
+        {activeTab === 'reports' && (<div className="space-y-6"><ReportsSealed /><ReportsScreen /></div>)}
+        {activeTab === 'groups' && (groupsSlot ?? <LifeosGroupsHome defaultType="shield" />)}
         {activeTab === 'settings' && settingsSlot}
       </main>
 
       <LanternNav active={activeTab} onChange={onTabChange} />
+      <SealedOverlay />
+      <DemoPanel />
     </div>
+    </SealedProvider>
   );
 }
 

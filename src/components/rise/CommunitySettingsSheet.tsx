@@ -12,7 +12,7 @@ interface Props {
 const RADII = [
   { v: 5, label: '5 km' },
   { v: 10, label: '10 km' },
-  { v: 9999, label: 'পুরো শহর' },
+  { v: 9999, label: 'Whole city' },
 ];
 
 function Row({ icon, title, subtitle, right }: { icon: React.ReactNode; title: string; subtitle: string; right: React.ReactNode }) {
@@ -43,20 +43,20 @@ export function CommunitySettingsSheet({ open, onOpenChange }: Props) {
         <div className="rounded-2xl bg-muted/40 border border-border px-4 mt-2">
           <Row
             icon={<Eye className="h-4 w-4" />}
-            title="Community তে দেখাও"
-            subtitle="OFF করলে feed এ দেখাবে না"
+            title="Show in community"
+            subtitle="Turn off to hide from the feed"
             right={<Switch checked={settings.show_in_community} onCheckedChange={(v) => update({ show_in_community: v })} />}
           />
           <Row
             icon={<ShieldOff className="h-4 w-4" />}
             title="Anonymous mode"
-            subtitle="OFF করলে নাম+ছবি দেখাবে (next wake থেকে)"
+            subtitle="Turn off to show name + photo (from your next wake)"
             right={<Switch checked={settings.anonymous_mode} onCheckedChange={(v) => update({ anonymous_mode: v })} />}
           />
           <Row
             icon={<Tag className="h-4 w-4" />}
-            title="Alarm label দেখাও"
-            subtitle="কেন উঠছো — feed এ দেখাবে কিনা"
+            title="Show alarm label"
+            subtitle="Show why you wake up in the feed"
             right={<Switch checked={settings.show_alarm_label} onCheckedChange={(v) => update({ show_alarm_label: v })} />}
           />
         </div>
@@ -87,7 +87,7 @@ export function CommunitySettingsSheet({ open, onOpenChange }: Props) {
         </div>
 
         <p className="text-[11px] text-muted-foreground/70 text-center mt-4 mb-2">
-          Changes apply instantly. কোনো save button লাগবে না।
+          Changes apply instantly — no save button needed.
         </p>
       </SheetContent>
     </Sheet>

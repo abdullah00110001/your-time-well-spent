@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { loadStats, saveStats } from '@/components/shield/pureShield/storage';
 import {
   PureShieldPlugin,
   type PureShieldConfig,
@@ -21,6 +22,7 @@ const DEFAULT_CONFIG: PureShieldConfig = {
   debugOverlay:          false,
   enabled:               false,
   pauseOnBatteryBelow20: true,
+  fullScreenBlur:        false,
 };
 
 const DEFAULT_STATS: LiveStats = {
@@ -94,8 +96,16 @@ export function usePureShield() {
     setLoading(true);
     try {
       const res = await PureShieldPlugin.startPureShield();
-      setRunning(!!res.started);
-      return !!res.started;
+      if (res.requiresProjection) {
+        // Screen capture token expired (normal Android behavior). Request it again.
+        const projOk = await PureShieldPlugin.requestMediaProjection();
+        if (!projOk.granted) {
+           setRunning(false);
+           return false;
+        }
+      }
+      setRunning(!!res.started || res.requiresProjection);
+      return true;
     } finally {
       setLoading(false);
     }
@@ -229,6 +239,30 @@ export function usePureShield() {
   }, [running]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // ✅ FIX: Auto-save stats to local storage for the Stats Tab
+  const lastSavedFaces = useRef(0);
+  useEffect(() => {
+    if (!liveStats || liveStats.totalBlurred === 0) return;
+    const diff = liveStats.totalBlurred - lastSavedFaces.current;
+    if (diff > 0) {
+      const today = new Date().toISOString().slice(0, 10);
+      let stats = loadStats();
+      let todayStat = stats.find(s => s.date === today);
+      if (!todayStat) {
+        todayStat = { date: today, facesBlurred: 0, perApp: {}, perHour: new Array(24).fill(0) };
+        stats.push(todayStat);
+      }
+      todayStat.facesBlurred += diff;
+      const hour = new Date().getHours();
+      todayStat.perHour[hour] += diff;
+      if (liveStats.foregroundApp) {
+        todayStat.perApp[liveStats.foregroundApp] = (todayStat.perApp[liveStats.foregroundApp] || 0) + diff;
+      }
+      saveStats(stats);
+      lastSavedFaces.current = liveStats.totalBlurred;
+    }
+  }, [liveStats]);
 
   return {
     config, permissions, running, status, modelStatus,

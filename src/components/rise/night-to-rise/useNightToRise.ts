@@ -5,8 +5,8 @@ import {
   STORAGE_KEY,
   getIsoWeekKey,
   MAX_PAUSES_PER_WEEK,
-  STRICT_LOCK_MS,
   STRICT_UNLOCK_DELAY_MS,
+  nextMorningLockUntil,
   type PauseReason,
 } from './types';
 import { nightToRiseBridge } from '@/lib/capacitor/nightToRiseBridge';
@@ -46,21 +46,12 @@ export function useNightToRise(riseAlarm?: NextRiseAlarm | null) {
     return () => clearInterval(t);
   }, []);
 
-  /** True while the 24h strict-mode commitment is still running. */
-  const strictLocked = useMemo(() => {
-    if (!config.strictMode) return false;
-    const until = config.strictLockedUntil ? new Date(config.strictLockedUntil).getTime() : 0;
-    return until > now.getTime();
-  }, [config.strictMode, config.strictLockedUntil, now]);
 
-  const strictLockRemainingMs = useMemo(() => {
-    if (!strictLocked || !config.strictLockedUntil) return 0;
-    return Math.max(0, new Date(config.strictLockedUntil).getTime() - now.getTime());
-  }, [strictLocked, config.strictLockedUntil, now]);
 
   const writeConfig = useCallback((next: NightToRiseConfig) => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* quota */ }
     void nightToRiseBridge.setConfig(next);
+    void nightToRiseBridge.setCardThemes(next.sleepCardTheme ?? 'default', next.riseCardTheme ?? 'default');
   }, []);
 
   const update = useCallback((patch: Partial<NightToRiseConfig>) => {
@@ -84,7 +75,11 @@ export function useNightToRise(riseAlarm?: NextRiseAlarm | null) {
   }, [writeConfig]);
 
   // Push current config to native once on mount (after restart).
-  useEffect(() => { void nightToRiseBridge.setConfig(config); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    void nightToRiseBridge.setConfig(config);
+    void nightToRiseBridge.setCardThemes(config.sleepCardTheme ?? 'default', config.riseCardTheme ?? 'default');
+    /* eslint-disable-next-line */
+  }, []);
 
   // Keep the native scheduler aware of the next rise-alarm occurrence AND of
   // the weekdays that alarm actually rings on, so Rise Guard never locks the
@@ -160,6 +155,18 @@ export function useNightToRise(riseAlarm?: NextRiseAlarm | null) {
   }, [config, now, windows]);
 
   const isLockEnforcing = status.phase === 'sleep-lock' || status.phase === 'rise-lock';
+
+  /** True while the 24h strict-mode commitment is still running. */
+  const strictLocked = useMemo(() => {
+    if (!config.strictMode) return false;
+    const until = config.strictLockedUntil ? new Date(config.strictLockedUntil).getTime() : 0;
+    return until > now.getTime() || isLockEnforcing;
+  }, [config.strictMode, config.strictLockedUntil, isLockEnforcing, now]);
+
+  const strictLockRemainingMs = useMemo(() => {
+    if (!strictLocked || !config.strictLockedUntil) return 0;
+    return Math.max(0, new Date(config.strictLockedUntil).getTime() - now.getTime());
+  }, [strictLocked, config.strictLockedUntil, now]);
 
   // Native time-based enforcement: hand Shield the next 7 nights' absolute
   // windows so blocking starts/ends on time even when the app is closed.
@@ -238,13 +245,15 @@ export function useNightToRise(riseAlarm?: NextRiseAlarm | null) {
         ...prev,
         configured: true,
         strictMode: true,
-        strictLockedUntil: new Date(Date.now() + STRICT_LOCK_MS).toISOString(),
+        // Holds until the next morning (rise-alarm time or 06:00) — not a
+        // blind 24h window.
+        strictLockedUntil: nextMorningLockUntil(riseAlarmTime),
         strictUnlockRequestedAt: null,
       };
       writeConfig(next);
       return next;
     });
-  }, [writeConfig]);
+  }, [writeConfig, riseAlarmTime]);
 
   const disableStrictMode = useCallback(() => {
     setConfig((prev) => {

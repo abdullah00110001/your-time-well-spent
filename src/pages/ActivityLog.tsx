@@ -7,7 +7,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { pruneActivityLog } from '@/hooks/useActivityLogger';
 import { ChevronLeft, ChevronRight, Download, Loader2, ScrollText, Activity } from 'lucide-react';
-import DeviceLogPanel from '@/components/logs/DeviceLogPanel';
+import DeviceLogPanel from '@/components/activity/DeviceLogPanel';
 
 interface LogRow {
   id: string;

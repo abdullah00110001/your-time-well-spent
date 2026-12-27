@@ -141,12 +141,15 @@ public class RiseAlarmReceiver extends BroadcastReceiver {
     }
 
     private Intent buildRingIntent(Context ctx, String uuid) {
-        Intent i = new Intent(ctx, MainActivity.class);
+        // Use RiseRingActivity with lockscreen flags to bypass background start restrictions on Android 10+
+        Intent i = new Intent(ctx, com.mylifeos.app.rise.ui.RiseRingActivity.class);
         i.setAction(Intent.ACTION_VIEW);
-        i.setData(Uri.parse("capacitor://localhost/rise/ring/" + uuid));
+        i.putExtra(com.mylifeos.app.rise.core.AlarmConstants.EXTRA_ALARM_UUID, uuid);
+        i.setData(Uri.parse(com.mylifeos.app.rise.core.AlarmConstants.DEEP_LINK_BASE + uuid));
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK |
                    Intent.FLAG_ACTIVITY_SINGLE_TOP |
-                   Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                   Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                   Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
         return i;
     }
 

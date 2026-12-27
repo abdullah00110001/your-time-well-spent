@@ -31,7 +31,7 @@ export function OwnStatusCard({
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-[#00E676]" />
             <span className="text-sm font-semibold text-white">
-              আজ {time} এ উঠেছো 🌅
+              Up at {time} today 🌅
             </span>
           </div>
           {streak > 0 && (
@@ -46,7 +46,7 @@ export function OwnStatusCard({
         {isFirstInArea && areaName && (
           <div className="flex items-center gap-1.5 text-xs text-[#FFD740]">
             <Star className="h-3.5 w-3.5 fill-[#FFD740]" />
-            <span>{areaName}তে আজ প্রথম উঠেছো!</span>
+            <span>First up in {areaName} today!</span>
           </div>
         )}
 
@@ -70,9 +70,9 @@ export function OwnStatusCard({
         <div className="flex items-center gap-2">
           <AlarmClock className="h-4 w-4 text-[#FFD740]" />
           <div>
-            <p className="text-sm font-medium text-white/80">এখনো ওঠোনি</p>
+            <p className="text-sm font-medium text-white/80">Not up yet</p>
             <p className="text-xs text-white/40">
-              অ্যালার্ম set আছে {nextAlarmTime} এ
+              Alarm set for {nextAlarmTime}
             </p>
           </div>
           {streak > 0 && (
@@ -93,7 +93,7 @@ export function OwnStatusCard({
         <div className="flex items-center gap-2">
           <Moon className="h-4 w-4 text-white/30" />
           <div>
-            <p className="text-sm text-white/50">আজ কোনো অ্যালার্ম নেই</p>
+            <p className="text-sm text-white/50">No alarm set for today</p>
           </div>
         </div>
         {onSetAlarm && (
@@ -104,7 +104,7 @@ export function OwnStatusCard({
               'bg-[#6C63FF]/20 text-[#6C63FF] hover:bg-[#6C63FF]/30 border border-[#6C63FF]/30'
             )}
           >
-            অ্যালার্ম set করো
+            Set an alarm
           </button>
         )}
       </div>

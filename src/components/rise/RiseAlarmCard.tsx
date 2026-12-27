@@ -1,5 +1,5 @@
 import { Switch } from '@/components/ui/switch';
-import { ChevronRight, Camera, Calculator, Smartphone, QrCode, Trash2 } from 'lucide-react';
+import { ChevronRight, Camera, Calculator, Smartphone, QrCode, Trash2, Type, Footprints, Dumbbell, MoreVertical } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   DropdownMenu,
@@ -10,7 +10,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { missionLabel } from '@/lib/rise/missionLabel';
-import { MoreVertical } from 'lucide-react';
 
 interface RiseAlarm {
   id: string;
@@ -39,16 +38,13 @@ const MISSION_ICONS: Record<string, any> = {
   shake: Smartphone,
   qr: QrCode,
   barcode: QrCode,
+  typing: Type,
+  steps: Footprints,
+  step: Footprints,
+  squats: Dumbbell,
 };
 
-const MISSION_NAMES: Record<string, string> = {
-  photo: 'Photo',
-  math: 'Math',
-  shake: 'Shake',
-  qr: 'QR Code',
-  barcode: 'Barcode',
-  none: 'Tap to dismiss',
-};
+const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 export function RiseAlarmCard({
   alarm,
@@ -57,111 +53,111 @@ export function RiseAlarmCard({
   onDelete,
   onDuplicate,
 }: RiseAlarmCardProps) {
-  const [hStr, mStr] = alarm.alarm_time.split(':');
-  const h = parseInt(hStr);
+  const [h, m] = alarm.alarm_time.split(':').map(Number);
+  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h;
   const ampm = h >= 12 ? 'PM' : 'AM';
-  const displayHour = h > 12 ? h - 12 : h === 0 ? 12 : h;
+  const timeFormatted = `${hour12}:${String(m).padStart(2, '0')}`;
 
-  const dayLabels = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-  const isDaily = alarm.days_of_week.length === 7;
-  const daysSummary = isDaily
-    ? 'Every day'
-    : alarm.days_of_week.length === 0
-    ? 'Once'
-    : alarm.days_of_week.map((d) => dayLabels[d]).join(' · ');
-
-  const MissionIcon = MISSION_ICONS[alarm.verification_type];
+  const MissionIcon = MISSION_ICONS[alarm.verification_type] || QrCode;
+  const hasDays = alarm.days_of_week.length > 0;
+  const isEveryday = alarm.days_of_week.length === 7;
+  const isWeekdays =
+    alarm.days_of_week.length === 5 &&
+    [1, 2, 3, 4, 5].every((d) => alarm.days_of_week.includes(d));
+  const isWeekends =
+    alarm.days_of_week.length === 2 &&
+    [0, 6].every((d) => alarm.days_of_week.includes(d));
 
   return (
     <div
       onClick={() => onEdit(alarm)}
       className={cn(
-        'group relative rounded-2xl overflow-hidden cursor-pointer transition-all',
-        'bg-card border border-border shadow-sm hover:border-foreground/20',
-        !alarm.is_enabled && 'opacity-50'
+        'group relative rounded-2xl border p-4 transition-all duration-300 cursor-pointer',
+        alarm.is_enabled
+          ? 'bg-card/90 border-border/80 shadow-sm hover:border-primary/40 hover:shadow-md'
+          : 'bg-muted/20 border-border/40 opacity-60 hover:opacity-80'
       )}
     >
-      {alarm.is_enabled && (
-        <div className="absolute left-0 top-0 bottom-0 w-1 bg-primary" />
-      )}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-mono text-3xl font-bold tracking-tight text-foreground">
+              {timeFormatted}
+            </span>
+            <span className="font-mono text-sm font-semibold text-muted-foreground uppercase">
+              {ampm}
+            </span>
+          </div>
 
-      <div className="p-4 pl-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-baseline gap-2 mb-1">
-              <span className="text-3xl md:text-4xl font-black tabular-nums tracking-tight text-foreground">
-                {displayHour}:{mStr}
-              </span>
-              <span className="text-base font-semibold text-muted-foreground">{ampm}</span>
-            </div>
-
+          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
             {alarm.label && (
-              <p className="text-sm font-medium text-foreground/90 truncate mb-1.5">
+              <span className="text-xs font-medium text-foreground/80 truncate max-w-[140px]">
                 {alarm.label}
-              </p>
+              </span>
             )}
+            <Badge
+              variant="outline"
+              className="text-[10px] px-1.5 py-0 h-4 border-primary/30 text-primary flex items-center gap-1"
+            >
+              <MissionIcon className="h-2.5 w-2.5" />
+              {missionLabel(alarm.verification_type)}
+            </Badge>
+          </div>
 
-            {alarm.intention && (
-              <p className="text-sm italic text-muted-foreground mb-1.5 line-clamp-2">
-                {alarm.intention}
-              </p>
-            )}
-
-            <p className="text-xs text-muted-foreground mb-2">{daysSummary}</p>
-
-            {/* Day pills */}
-            <div className="flex gap-1 mb-2">
-              {dayLabels.map((d, i) => {
-                const active = alarm.days_of_week.includes(i);
+          <div className="flex items-center gap-1 mt-2.5">
+            {isEveryday ? (
+              <span className="text-[11px] font-medium text-primary">Every day</span>
+            ) : isWeekdays ? (
+              <span className="text-[11px] font-medium text-primary">Weekdays</span>
+            ) : isWeekends ? (
+              <span className="text-[11px] font-medium text-primary">Weekends</span>
+            ) : hasDays ? (
+              DAY_LABELS.map((day, idx) => {
+                const active = alarm.days_of_week.includes(idx);
                 return (
                   <span
-                    key={i}
+                    key={idx}
                     className={cn(
-                      'h-5 w-5 text-[10px] font-bold flex items-center justify-center rounded-full',
-                      active ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground/50'
+                      'text-[10px] font-semibold w-4 h-4 rounded-full flex items-center justify-center',
+                      active
+                        ? 'bg-primary/15 text-primary'
+                        : 'text-muted-foreground/40'
                     )}
                   >
-                    {d}
+                    {day}
                   </span>
                 );
-              })}
-            </div>
-
-            {MissionIcon && (
-              <Badge variant="secondary" className="gap-1.5 text-[11px] font-medium">
-                <MissionIcon className="h-3 w-3" />
-                {missionLabel(alarm) || MISSION_NAMES[alarm.verification_type] || 'Mission'}
-              </Badge>
+              })
+            ) : (
+              <span className="text-[11px] text-muted-foreground">Once</span>
             )}
           </div>
+        </div>
 
-          <div
-            className="flex flex-col items-end gap-2 shrink-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Switch
-              checked={alarm.is_enabled}
-              onCheckedChange={(c) => onToggle(alarm.id, c)}
-            />
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8">
-                  <MoreVertical className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => onEdit(alarm)}>Edit</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onDuplicate(alarm)}>Duplicate</DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => onDelete(alarm.id)}
-                  className="text-destructive"
-                >
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  Delete
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+        <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <Switch
+            checked={alarm.is_enabled}
+            onCheckedChange={(val) => onToggle(alarm.id, val)}
+          />
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+                <MoreVertical className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => onDuplicate(alarm)}>
+                Duplicate
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => onDelete(alarm.id)}
+                className="text-destructive focus:text-destructive"
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     </div>

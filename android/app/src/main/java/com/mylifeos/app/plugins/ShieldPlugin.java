@@ -1,5 +1,9 @@
 package com.mylifeos.app.plugins;
 
+import com.mylifeos.app.shield.sealed.SealManager;
+import com.mylifeos.app.shield.sealed.SealPreferences;
+
+
 import android.app.admin.DevicePolicyManager;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
@@ -1066,8 +1070,72 @@ public class ShieldPlugin extends Plugin {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
             call.resolve();
-        } catch (Exception e) {
+    } catch (Exception e) {
             call.reject("Failed to open Device Admin settings", e);
         }
     }
+
+    @PluginMethod
+    public void isDeviceAdminActive(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager)
+                getContext().getSystemService(Context.DEVICE_POLICY_SERVICE);
+            ComponentName admin = new ComponentName(getContext(), ShieldDeviceAdminReceiver.class);
+            ret.put("active", dpm != null && admin != null && dpm.isAdminActive(admin));
+        } catch (Exception e) {
+            ret.put("active", false);
+        }
+        call.resolve(ret);
+    }
+
+    // =========================================================================
+    // 🛡️ SEALED HOURS CAPACITOR BRIDGE
+    // =========================================================================
+    @PluginMethod
+    public void startSeal(PluginCall call) {
+        long durationMin = call.getInt("durationMinutes", 30);
+        String strength = call.getString("strength", "locked");
+        JSArray allowedArray = call.getArray("allowedApps");
+
+        Set<String> allowedSet = new HashSet<>();
+        if (allowedArray != null) {
+            try {
+                for (int i = 0; i < allowedArray.length(); i++) {
+                    allowedSet.add(allowedArray.getString(i));
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        SealManager.getInstance(getContext()).startSeal(durationMin, allowedSet, strength);
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("isSealed", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopSeal(PluginCall call) {
+        boolean completed = call.getBoolean("completed", false);
+        SealManager.getInstance(getContext()).stopSeal(completed);
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        ret.put("isSealed", false);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getSealStatus(PluginCall call) {
+        SealPreferences prefs = SealManager.getInstance(getContext()).getPrefs();
+        JSObject ret = new JSObject();
+        ret.put("isSealed", prefs.isSealed());
+        ret.put("startTimeMs", prefs.getStartTimeMs());
+        ret.put("endTimeMs", prefs.getEndTimeMs());
+        ret.put("remainingMs", Math.max(0, prefs.getEndTimeMs() - System.currentTimeMillis()));
+        ret.put("passesRemaining", prefs.getEmergencyPassesTotal() - prefs.getEmergencyPassesUsed());
+        ret.put("streakDays", prefs.getStreakDays());
+        ret.put("totalHoursSaved", prefs.getTotalHoursSaved());
+        call.resolve(ret);
+    }
+
 }

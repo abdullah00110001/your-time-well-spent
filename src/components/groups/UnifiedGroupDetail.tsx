@@ -1,16 +1,18 @@
+import { GroupWakeCommitments } from '@/components/rise/GroupWakeCommitments';
 /**
  * UnifiedGroupDetail — single YPT-style shell shared by both LifeOS Groups
  * and Rise Group Wake. Each surface maps its data into UnifiedMember[].
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { isNative } from '@/lib/capacitor/platform';
 import { useAuth } from '@/hooks/useAuth';
 import { GroupWakeScreen } from '@/components/rise/GroupWakeScreen';
 import { GroupWakeMemberGrid } from '@/components/rise/GroupWakeMemberGrid';
 import {
   GroupWakeAttendance,
   type AttendanceMember,
-  type AttendanceDayRecord,
 } from '@/components/rise/GroupWakeAttendance';
 import {
   GroupWakeRankings,
@@ -37,11 +39,8 @@ export interface UnifiedMember {
   region_label?: string;
   week_seconds?: number[];
   week_checked?: boolean[];
-  /** ISO strings of first wake_at per day Mon..Sun (null if didn't wake) */
   week_wake_at?: (string | null)[];
-  /** ISO wake events used for historical attendance/rank filters. */
   wake_events?: string[];
-  /** YYYY-MM-DD keyed seconds, used by Shield/focus groups for history. */
   daily_seconds?: Record<string, number>;
   woke_at_today?: string | null;
   streak_days?: number;
@@ -56,7 +55,7 @@ interface Props {
   goalLabel?: string;
   inviteCode?: string;
   onBack?: () => void;
-  onSendWakeUp?: (member: UnifiedMember) => void;
+  onSendWakeUp?: (member: UnifiedMember, signalType?: 'gentle' | 'urgent' | 'sos') => void;
 }
 
 function isoWeekLabel(d = new Date()): string {
@@ -114,7 +113,7 @@ export function UnifiedGroupDetail({
 
   const [selectedMember, setSelectedMember] = useState<UnifiedMember | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'attendance' | 'rankings' | 'invite' | 'chat'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'attendance' | 'rankings' | 'commitments' | 'chat'>('home');
   const [weekAnchor, setWeekAnchor] = useState(() => startOfIsoWeekDate(new Date()));
   const [rankDate, setRankDate] = useState(() => startOfDay(new Date()));
 
@@ -136,7 +135,6 @@ export function UnifiedGroupDetail({
     [chatRows],
   );
 
-  // Unread chat tracking via localStorage last-seen timestamp per (group, user).
   const seenKey = `chat_last_seen_${groupId}_${myId}`;
   const [lastSeen, setLastSeen] = useState<number>(() => {
     try { return Number(localStorage.getItem(seenKey) || 0); } catch { return 0; }
@@ -148,15 +146,46 @@ export function UnifiedGroupDetail({
       setLastSeen(ts);
     }
   }, [activeTab, chatMessages, seenKey]);
+
   const unreadCount = useMemo(
     () => chatMessages.filter(m => m.user_id !== myId && new Date(m.sent_at).getTime() > lastSeen).length,
     [chatMessages, lastSeen, myId],
   );
 
-  // ── Wake-up handler (shared by grid + detail sheet) ─────────────────────
-  function handleWakeUp(member: UnifiedMember) {
-    if (onSendWakeUp) { onSendWakeUp(member); return; }
-    broadcast.mutate({ group_id: groupId, kind: 'member', target_user_id: member.user_id });
+  useEffect(() => {
+    if (!isNative) return;
+    let off: (() => void) | undefined;
+    CapacitorApp.addListener('backButton', () => {
+      if (selectedMember) {
+        setSelectedMember(null);
+        return;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home');
+        return;
+      }
+      if (onBack) onBack();
+      else window.history.back();
+    }).then((h) => { off = () => h.remove(); });
+    return () => { off?.(); };
+  }, [selectedMember, settingsOpen, activeTab, onBack]);
+
+  // ── Wake-up handler ─────────────────────
+  function handleWakeUp(member: UnifiedMember, signalType: 'gentle' | 'urgent' | 'sos' = 'gentle') {
+    if (onSendWakeUp) {
+      onSendWakeUp(member, signalType);
+    } else {
+      broadcast.mutate({ group_id: groupId, kind: 'member', target_user_id: member.user_id });
+    }
+    // গ্রুপের চ্যাটে সিস্টেম নোটিশ পাঠিয়ে দেওয়া
+    try {
+      const typeLabel = signalType === 'urgent' ? '🚨 Urgent Alarm' : signalType === 'sos' ? '🆘 SOS Wake-up' : '🔔 Gentle Nudge';
+      sendMsg.mutate({ content: `${typeLabel} sent to ${member.full_name || 'Member'}` });
+    } catch (_) {}
   }
 
   // ── Home grid ───────────────────────────────────────────────────────────
@@ -186,8 +215,9 @@ export function UnifiedGroupDetail({
     [members],
   );
 
-  // ── Rankings ────────────────────────────────────────────────────────────
+  // ── Rankings (Lazy calculated only when tab is active) ──────────────────
   const rankingMembers: RankingMember[] = useMemo(() => {
+    if (activeTab !== 'rankings') return [];
     const targetKey = dayKey(rankDate);
     const withSeconds = members.map((m) => {
       const directSeconds = m.daily_seconds?.[targetKey];
@@ -208,15 +238,16 @@ export function UnifiedGroupDetail({
       is_me: m.user_id === myId,
       region_label: m.region_label,
     }));
-  }, [members, myId, rankDate, goalSeconds]);
+  }, [members, myId, rankDate, goalSeconds, activeTab]);
 
   const totalSeconds = rankingMembers.reduce((s, m) => s + m.wake_seconds, 0);
   const avgSeconds = rankingMembers.length ? Math.round(totalSeconds / rankingMembers.length) : 0;
   const myRank = rankingMembers.find((m) => m.is_me)?.rank ?? null;
   const myGoalMet = rankingMembers.find((m) => m.is_me)?.goal_met ?? false;
 
-  // ── Attendance ──────────────────────────────────────────────────────────
+  // ── Attendance (Lazy calculated only when tab is active) ────────────────
   const attendanceMembers: AttendanceMember[] = useMemo(() => {
+    if (activeTab !== 'attendance') return [];
     const isCurrentWeek = dayKey(weekAnchor) === dayKey(startOfIsoWeekDate(new Date()));
     const weekTotal = (m: UnifiedMember) => Array.from({ length: 7 }, (_, idx) => {
       const date = addDays(weekAnchor, idx);
@@ -234,24 +265,23 @@ export function UnifiedGroupDetail({
         if (typeof directSeconds === 'number') return { seconds: directSeconds, checked: directSeconds >= goalSeconds };
         const fallbackWakeAt = isCurrentWeek ? m.week_wake_at?.[idx] : null;
         const wakeAt = firstWakeForDate(m.wake_events, date) ?? fallbackWakeAt;
-        const seconds = secondsFromWakeForDate(wakeAt, date);
-        return { seconds, checked: seconds > 0 };
+        const s = secondsFromWakeForDate(wakeAt, date);
+        return { seconds: s, checked: !!wakeAt || s >= goalSeconds };
       });
-      const days: AttendanceDayRecord[] = records.map((record, idx) => ({
-        date: dayKey(addDays(weekAnchor, idx)),
-        wake_seconds: record.seconds,
-        checked: record.checked,
-      }));
       return {
         user_id: m.user_id,
         full_name: m.full_name,
         rank: i + 1,
-        total_seconds: records.reduce((s, v) => s + v.seconds, 0),
-        days,
+        total_seconds: weekTotal(m),
+        days: records.map((r, idx) => ({
+          date: dayKey(addDays(weekAnchor, idx)),
+          wake_seconds: r.seconds,
+          checked: r.checked,
+        })),
         is_me: m.user_id === myId,
       };
     });
-  }, [members, myId, weekAnchor, goalSeconds]);
+  }, [members, myId, weekAnchor, goalSeconds, activeTab]);
 
   const totalAttendance = attendanceMembers.reduce(
     (s, m) => s + m.days.filter((d) => d.checked).length, 0,
@@ -259,59 +289,6 @@ export function UnifiedGroupDetail({
   const maxPossible = attendanceMembers.length * 7;
   const averagePct = maxPossible ? Math.round((totalAttendance / maxPossible) * 100) : 0;
   const myAttRank = attendanceMembers.find((m) => m.is_me)?.rank ?? null;
-
-  // ── Invite ──────────────────────────────────────────────────────────────
-  const inviteLink = inviteCode ? `${typeof window !== 'undefined' ? window.location.origin : ''}/?join=${inviteCode}` : '';
-  async function shareInvite() {
-    if (!inviteCode) return;
-    const text = `Join my "${groupName}" group on Life OS: ${inviteLink}`;
-    try {
-      if (typeof navigator !== 'undefined' && (navigator as any).share) {
-        await (navigator as any).share({ title: groupName, text, url: inviteLink });
-        return;
-      }
-    } catch { /* user cancelled */ }
-    try { await navigator.clipboard?.writeText(inviteLink); toast.success('Invite link copied'); }
-    catch { toast.error('Could not copy link'); }
-  }
-  const inviteContent = (
-    <div className="flex flex-col items-center justify-center gap-4 p-8 text-center h-full min-h-[300px]">
-      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted border border-border">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-7 w-7 text-primary">
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <line x1="19" y1="8" x2="19" y2="14" />
-          <line x1="22" y1="11" x2="16" y2="11" />
-        </svg>
-      </div>
-      <div>
-        <p className="text-foreground font-semibold mb-1">Invite members</p>
-        <p className="text-sm text-muted-foreground">
-          {inviteCode ? 'Tap the code to copy, or share the link' : 'No invite code available'}
-        </p>
-      </div>
-      {inviteCode && (
-        <div className="flex flex-col gap-2 w-full max-w-xs">
-          <button
-            onClick={() => {
-              navigator.clipboard?.writeText(inviteCode);
-              toast.success('Invite code copied');
-            }}
-            className="rounded-full bg-primary text-primary-foreground font-semibold px-6 py-2 text-sm hover:bg-primary/90 transition-colors tracking-widest"
-          >
-            {inviteCode}
-          </button>
-          <button
-            onClick={shareInvite}
-            className="rounded-full border border-border bg-card text-foreground font-medium px-6 py-2 text-sm hover:bg-muted transition-colors"
-          >
-            Share invite link
-          </button>
-          <p className="text-[10px] text-muted-foreground break-all px-2">{inviteLink}</p>
-        </div>
-      )}
-    </div>
-  );
 
   const selectedIsMe = selectedMember?.user_id === myId;
   const pinnedAnnouncement = ((group as any)?.pinned_announcement as string | null | undefined)?.trim();
@@ -324,78 +301,98 @@ export function UnifiedGroupDetail({
         onOpenSettings={() => setSettingsOpen(true)}
         activeTab={activeTab}
         onTabChange={(t) => setActiveTab(t as any)}
-        pinnedBanner={{
-          text: unreadCount > 0 ? `${unreadCount} new message${unreadCount > 1 ? 's' : ''} in group chat` : pinnedAnnouncement || 'Group discussion',
-          count: unreadCount || undefined,
+        pinnedBanner={unreadCount > 0 ? {
+          text: `${unreadCount} new message${unreadCount > 1 ? 's' : ''} in group chat`,
+          count: unreadCount,
           onClick: () => setActiveTab('chat'),
-        }}
+        } : (pinnedAnnouncement ? {
+          text: pinnedAnnouncement,
+          onClick: () => setActiveTab('chat'),
+        } : undefined)}
         chatUnread={unreadCount}
         homeContent={
-          <div className="bg-background min-h-full p-3">
-            <div className="mb-4 flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="font-semibold text-foreground">Active</span>
-              <span className="text-primary">
-                {members.filter((m) => m.is_active).length} members
-              </span>
+          activeTab === 'home' ? (
+            <div className="bg-background min-h-full p-3">
+              <div className="mb-4 flex items-center justify-between text-xs text-muted-foreground">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-foreground">Active</span>
+                  <span className="text-primary font-medium">
+                    {members.filter((m) => m.is_active || m.wake_status === 'active' || m.wake_status === 'mission_done').length} awake
+                  </span>
+                </div>
+                <span className="text-muted-foreground/80 font-mono">
+                  {members.length} {members.length === 1 ? 'member' : 'members'}
+                </span>
+              </div>
+              <GroupWakeMemberGrid
+                members={gridMembers}
+                statuses={gridStatuses}
+                currentUserId={myId}
+                onSendWakeUp={(m) => {
+                  const target = members.find((x) => x.user_id === m.user_id);
+                  if (target) handleWakeUp(target, 'gentle');
+                }}
+                onCardClick={(m) => {
+                  const target = members.find((x) => x.user_id === m.user_id);
+                  if (target) setSelectedMember(target);
+                }}
+              />
             </div>
-            <GroupWakeMemberGrid
-              members={gridMembers}
-              statuses={gridStatuses}
-              currentUserId={myId}
-              onSendWakeUp={(m) => {
-                const target = members.find((x) => x.user_id === m.user_id);
-                if (target) handleWakeUp(target);
-              }}
-              onCardClick={(m) => {
-                const target = members.find((x) => x.user_id === m.user_id);
-                if (target) setSelectedMember(target);
-              }}
-            />
-          </div>
+          ) : null
         }
         attendanceContent={
-          <GroupWakeAttendance
-            weekLabel={isoWeekLabel(weekAnchor)}
-            goalLabel={goalLabel ?? 'Goal'}
-            totalAttendance={totalAttendance}
-            averageAttendancePct={averagePct}
-            myRank={myAttRank}
-            members={attendanceMembers}
-            onPrevWeek={() => setWeekAnchor((d) => addDays(d, -7))}
-            onNextWeek={() => setWeekAnchor((d) => {
-              const next = addDays(d, 7);
-              const current = startOfIsoWeekDate(new Date());
-              return next.getTime() > current.getTime() ? current : next;
-            })}
-          />
+          activeTab === 'attendance' ? (
+            <GroupWakeAttendance
+              weekLabel={isoWeekLabel(weekAnchor)}
+              goalLabel={goalLabel ?? 'Goal'}
+              totalAttendance={totalAttendance}
+              averageAttendancePct={averagePct}
+              myRank={myAttRank}
+              members={attendanceMembers}
+              onPrevWeek={() => setWeekAnchor((d) => addDays(d, -7))}
+              onNextWeek={() => setWeekAnchor((d) => {
+                const next = addDays(d, 7);
+                const current = startOfIsoWeekDate(new Date());
+                return next.getTime() > current.getTime() ? current : next;
+              })}
+            />
+          ) : null
         }
         rankingsContent={
-          <GroupWakeRankings
-            dateLabel={dailyDateLabel(rankDate)}
-            periodLabel="Daily"
-            goalLabel={goalLabel ?? 'Goal'}
-            totalSeconds={totalSeconds}
-            averageSeconds={avgSeconds}
-            myRank={myRank}
-            myGoalMet={myGoalMet}
-            members={rankingMembers}
-            onPrevDay={() => setRankDate((d) => addDays(d, -1))}
-            onNextDay={() => setRankDate((d) => {
-              const next = addDays(d, 1);
-              const today = startOfDay(new Date());
-              return next.getTime() > today.getTime() ? today : next;
-            })}
-          />
+          activeTab === 'rankings' ? (
+            <GroupWakeRankings
+              dateLabel={dailyDateLabel(rankDate)}
+              periodLabel="Daily"
+              goalLabel={goalLabel ?? 'Goal'}
+              totalSeconds={totalSeconds}
+              averageSeconds={avgSeconds}
+              myRank={myRank}
+              myGoalMet={myGoalMet}
+              members={rankingMembers}
+              onPrevDay={() => setRankDate((d) => addDays(d, -1))}
+              onNextDay={() => setRankDate((d) => {
+                const next = addDays(d, 1);
+                const today = startOfDay(new Date());
+                return next.getTime() > today.getTime() ? today : next;
+              })}
+            />
+          ) : null
         }
-        inviteContent={inviteContent}
+        commitmentsContent={
+          activeTab === 'commitments' ? (
+            <GroupWakeCommitments groupId={groupId} groupName={groupName} members={members} />
+          ) : null
+        }
         chatContent={
-          <GroupWakeChat
-            groupName={groupName}
-            messages={chatMessages}
-            currentUserId={myId}
-            onSend={(text) => sendMsg.mutate({ content: text })}
-            groupId={groupId}
-          />
+          activeTab === 'chat' ? (
+            <GroupWakeChat
+              groupName={groupName}
+              messages={chatMessages}
+              currentUserId={myId}
+              onSend={(text) => sendMsg.mutate({ content: text })}
+              groupId={groupId}
+            />
+          ) : null
         }
       />
 
@@ -404,7 +401,8 @@ export function UnifiedGroupDetail({
         onOpenChange={(v) => { if (!v) setSelectedMember(null); }}
         member={selectedMember}
         isMe={selectedIsMe}
-        onWakeUp={(m) => { handleWakeUp(m); setSelectedMember(null); }}
+        onWakeUp={(m, sigType) => { handleWakeUp(m, sigType); setSelectedMember(null); }}
+        groupId={groupId}
         wakeLoading={broadcast.isPending}
       />
 
@@ -414,9 +412,12 @@ export function UnifiedGroupDetail({
         group={(group as any) ?? { id: groupId, name: groupName, description: null, invite_code: inviteCode ?? '', created_by: '' }}
         members={members}
         currentUserId={myId}
-        onLeft={() => { setSettingsOpen(false); onBack?.(); }}
+        onLeft={() => {
+          setSettingsOpen(false);
+          if (onBack) onBack();
+          else window.history.back();
+        }}
       />
-
     </>
   );
 }

@@ -57,7 +57,7 @@ public class PureShieldPlugin extends Plugin {
     public void checkPermissions(PluginCall call) {
         JSObject result = new JSObject();
         result.put("overlay", hasOverlayPermission());
-        result.put("projection", isProjectionApprovedOnce() || isPureShieldRunning());
+        result.put("projection", isPureShieldRunning());
         call.resolve(result);
     }
 
@@ -105,21 +105,34 @@ public class PureShieldPlugin extends Plugin {
     @PluginMethod
     public void startPureShield(PluginCall call) {
         JSObject result = new JSObject();
-        result.put("started", isPureShieldRunning());
-        result.put("requiresProjection", !isPureShieldRunning());
+        boolean running = isPureShieldRunning();
+        result.put("started", running);
+        result.put("requiresProjection", !running);
         call.resolve(result);
     }
 
     @PluginMethod
     public void stopPureShield(PluginCall call) {
+        Intent intent = new Intent(getContext(), PureShieldService.class);
         if (isServiceClassRunning(PureShieldService.class)) {
-            Intent intent = new Intent(getContext(), PureShieldService.class);
             intent.setAction(PureShieldService.Actions.STOP);
-            getContext().startService(intent);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                getContext().startForegroundService(intent);
+            } else {
+                getContext().startService(intent);
+            }
         } else {
             android.app.NotificationManager nm = (android.app.NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) { nm.cancel(9901); nm.cancel(9902); }
+            if (nm != null) {
+                nm.cancel(9901);
+                nm.cancel(9902);
+            }
         }
+        PureShieldService.totalFramesProcessed.set(0);
+        PureShieldService.totalFacesDetected.set(0);
+        PureShieldService.totalFacesBlurred.set(0);
+        PureShieldService.lastInferenceMs.set(0);
+        PureShieldService.lastOverlayCount = 0;
         call.resolve();
     }
 
@@ -136,32 +149,43 @@ public class PureShieldPlugin extends Plugin {
             PureShieldConfig config = PureShieldPreferences.loadConfig(getContext());
 
             String blurGender = call.getString("blurGender");
-            if (blurGender != null) config.setBlurGender(PureShieldConfig.BlurGender.valueOf(blurGender));
+            if (blurGender != null) {
+                config.setBlurGender(PureShieldConfig.BlurGender.valueOf(blurGender));
+            }
 
             String blurStyle = call.getString("blurStyle");
             if (blurStyle != null) {
                 try {
                     config.setBlurStyle(PureShieldBlurView.BlurStyle.valueOf(blurStyle));
                 } catch (IllegalArgumentException e) {
-                    // Unknown style — use default BLUR
                     config.setBlurStyle(PureShieldBlurView.BlurStyle.BLUR);
                 }
             }
 
             Double threshold = call.getDouble("confidenceThreshold");
-            if (threshold != null) config.setConfidenceThreshold(threshold.floatValue());
+            if (threshold != null) {
+                config.setConfidenceThreshold(threshold.floatValue());
+            }
 
             Integer blurOpacity = call.getInt("blurOpacity");
-            if (blurOpacity != null) config.setBlurOpacity(blurOpacity);
+            if (blurOpacity != null) {
+                config.setBlurOpacity(blurOpacity);
+            }
 
             Integer blurPaddingPct = call.getInt("blurPaddingPct");
-            if (blurPaddingPct != null) config.setBlurPaddingPct(blurPaddingPct);
+            if (blurPaddingPct != null) {
+                config.setBlurPaddingPct(blurPaddingPct);
+            }
 
             Integer minFaceSizePct = call.getInt("minFaceSizePct");
-            if (minFaceSizePct != null) config.setMinFaceSizePct(minFaceSizePct);
+            if (minFaceSizePct != null) {
+                config.setMinFaceSizePct(minFaceSizePct);
+            }
 
             Integer maxFaces = call.getInt("maxFaces");
-            if (maxFaces != null) config.setMaxFaces(maxFaces);
+            if (maxFaces != null) {
+                config.setMaxFaces(maxFaces);
+            }
 
             if (call.hasOption("debugOverlay")) {
                 config.setDebugOverlay(call.getBoolean("debugOverlay", config.isDebugOverlay()));
@@ -195,11 +219,12 @@ public class PureShieldPlugin extends Plugin {
             if (packagesArray != null) {
                 for (int i = 0; i < packagesArray.length(); i++) {
                     String pkg = packagesArray.getString(i);
-                    if (pkg != null && !pkg.trim().isEmpty()) packages.add(pkg);
+                    if (pkg != null && !pkg.trim().isEmpty()) {
+                        packages.add(pkg);
+                    }
                 }
             }
             PureShieldPreferences.saveTargetPackages(getContext(), packages);
-            notifyConfigChanged();
             call.resolve();
         } catch (Exception e) {
             call.reject("Failed to set target apps: " + e.getMessage());
@@ -208,11 +233,11 @@ public class PureShieldPlugin extends Plugin {
 
     @PluginMethod
     public void getTargetApps(PluginCall call) {
+        JSObject result = new JSObject();
         JSArray packagesArray = new JSArray();
         for (String pkg : PureShieldPreferences.loadTargetPackages(getContext())) {
             packagesArray.put(pkg);
         }
-        JSObject result = new JSObject();
         result.put("packages", packagesArray);
         call.resolve(result);
     }
@@ -229,17 +254,21 @@ public class PureShieldPlugin extends Plugin {
             String myPkg = getContext().getPackageName();
             for (android.content.pm.ResolveInfo ri : resolved) {
                 String pkg = ri.activityInfo.packageName;
-                if (pkg == null || pkg.equals(myPkg)) continue;
+                if (pkg == null || pkg.equals(myPkg)) {
+                    continue;
+                }
                 JSObject app = new JSObject();
                 app.put("packageName", pkg);
                 try {
                     ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
                     app.put("appName", pm.getApplicationLabel(ai).toString());
-                } catch (Exception e) {
+                } catch (Exception ignored) {
                     app.put("appName", pkg);
                 }
                 String icon = encodeAppIcon(pm, ri);
-                if (icon != null) app.put("icon", icon);
+                if (icon != null) {
+                    app.put("icon", icon);
+                }
                 apps.put(app);
             }
             JSObject result = new JSObject();
@@ -254,7 +283,9 @@ public class PureShieldPlugin extends Plugin {
     private String encodeAppIcon(PackageManager pm, android.content.pm.ResolveInfo ri) {
         try {
             android.graphics.drawable.Drawable d = ri.loadIcon(pm);
-            if (d == null) return null;
+            if (d == null) {
+                return null;
+            }
             int size = 96;
             android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
                 size, size, android.graphics.Bitmap.Config.ARGB_8888);
@@ -264,8 +295,7 @@ public class PureShieldPlugin extends Plugin {
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
             bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
             bmp.recycle();
-            return "data:image/png;base64,"
-                + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+            return "data:image/png;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
         } catch (Throwable t) {
             return null;
         }
@@ -283,8 +313,8 @@ public class PureShieldPlugin extends Plugin {
             result.put("thermalStatus", status.thermalStatus);
             result.put("lastInferenceMs", PureShieldService.lastInferenceMs.get());
         } else {
-            result.put("deviceTier", getModelManager().getSelectedTier().toString());
-            result.put("sampleIntervalMs", getModelManager().getSamplingIntervalMs());
+            result.put("deviceTier", "MID");
+            result.put("sampleIntervalMs", 800);
             result.put("batteryLevel", 100);
             result.put("thermalStatus", -1);
             result.put("lastInferenceMs", 0);
@@ -292,21 +322,20 @@ public class PureShieldPlugin extends Plugin {
         call.resolve(result);
     }
 
-    // ✅ NEW: Live stats from service counters
     @PluginMethod
     public void getLiveStats(PluginCall call) {
         JSObject result = new JSObject();
-        result.put("totalFrames",      PureShieldService.totalFramesProcessed.get());
-        result.put("totalFaces",       PureShieldService.totalFacesDetected.get());
-        result.put("totalBlurred",     PureShieldService.totalFacesBlurred.get());
-        result.put("lastInferenceMs",  PureShieldService.lastInferenceMs.get());
+        result.put("totalFrames", PureShieldService.totalFramesProcessed.get());
+        result.put("totalFaces", PureShieldService.totalFacesDetected.get());
+        result.put("totalBlurred", PureShieldService.totalFacesBlurred.get());
+        result.put("lastInferenceMs", PureShieldService.lastInferenceMs.get());
         result.put("lastDebugMessage", PureShieldService.lastDebugMessage);
-        result.put("modelStatus",      PureShieldService.lastModelStatus);
-        result.put("foregroundApp",    PureShieldService.lastForegroundApp);
-        result.put("blazeMaxScore",    PureShieldService.lastBlazeMaxScore);
-        result.put("blazeAboveCount",  PureShieldService.lastBlazeAboveCount);
-        result.put("blazeKeptCount",   PureShieldService.lastBlazeKeptCount);
-        result.put("overlayCount",     PureShieldService.lastOverlayCount);
+        result.put("modelStatus", PureShieldService.lastModelStatus);
+        result.put("foregroundApp", PureShieldService.lastForegroundApp);
+        result.put("blazeMaxScore", PureShieldService.lastBlazeMaxScore);
+        result.put("blazeAboveCount", PureShieldService.lastBlazeAboveCount);
+        result.put("blazeKeptCount", PureShieldService.lastBlazeKeptCount);
+        result.put("overlayCount", PureShieldService.lastOverlayCount);
         result.put("genderModelLoaded", PureShieldService.lastGenderModelLoaded);
         result.put("projectionRevoked", PureShieldService.projectionRevoked);
         call.resolve(result);
@@ -315,14 +344,19 @@ public class PureShieldPlugin extends Plugin {
     @PluginMethod
     public void switchModelTier(PluginCall call) {
         String tier = call.getString("tier");
-        if (tier == null) { call.reject("tier parameter required"); return; }
+        if (tier == null) {
+            call.reject("tier parameter required");
+            return;
+        }
         try {
             PureShieldModelManager.ModelTier newTier = PureShieldModelManager.ModelTier.valueOf(tier);
             getModelManager().setSelectedTier(newTier);
             Intent intent = new Intent(getContext(), PureShieldService.class);
             intent.setAction(PureShieldService.Actions.SWITCH_MODEL_TIER);
             intent.putExtra("tier", tier);
-            if (isServiceClassRunning(PureShieldService.class)) startPureShieldService(intent);
+            if (isServiceClassRunning(PureShieldService.class)) {
+                startPureShieldService(intent);
+            }
             call.resolve();
         } catch (Exception e) {
             call.reject("Failed to switch tier: " + e.getMessage());
@@ -334,15 +368,36 @@ public class PureShieldPlugin extends Plugin {
         try {
             JSObject result = new JSObject();
             result.put("autoDetectedTier", getModelManager().getAutoDetectedTier().toString());
-            result.put("selectedTier",     getModelManager().getSelectedTier().toString());
-            result.put("deviceInfo",       getModelManager().getDeviceInfo());
-            result.put("expectedFps",      getModelManager().getExpectedFps());
-            result.put("batteryDrain",     getModelManager().getExpectedBatteryDrainPerHour());
-            result.put("tierName",         getModelManager().getTierName());
-            result.put("tierDescription",  getModelManager().getTierDescription());
+            result.put("selectedTier", getModelManager().getSelectedTier().toString());
+            result.put("deviceInfo", getModelManager().getDeviceInfo());
+            result.put("expectedFps", getModelManager().getExpectedFps());
+            result.put("batteryDrain", getModelManager().getExpectedBatteryDrainPerHour());
+            result.put("tierName", getModelManager().getTierName());
+            result.put("tierDescription", getModelManager().getTierDescription());
             call.resolve(result);
         } catch (Exception e) {
             call.reject("Failed to get device info: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void isIgnoringBatteryOptimizations(PluginCall call) {
+        android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+        boolean isIgnoring = pm != null && pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+        JSObject ret = new JSObject();
+        ret.put("ignoring", isIgnoring);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestIgnoreBatteryOptimizations(PluginCall call) {
+        try {
+            Intent intent = new Intent();
+            intent.setAction(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Failed to request battery optimization exemption: " + e.getMessage());
         }
     }
 
@@ -357,51 +412,78 @@ public class PureShieldPlugin extends Plugin {
                 boolean hasAny = false;
                 if (assets != null) {
                     for (String a : assets) {
-                        if (a.endsWith(".tflite")) { hasAny = true; break; }
+                        if (a.endsWith(".tflite")) {
+                            hasAny = true;
+                            break;
+                        }
                     }
                 }
                 status = hasAny ? "OK" : "MODEL_EMPTY";
-            } catch (Throwable t) {
+            } catch (Exception t) {
                 status = "MODEL_FAILED";
                 reason = t.getMessage();
             }
         }
         result.put("status", status);
-        if (reason != null) result.put("reason", reason);
+        if (reason != null) {
+            result.put("reason", reason);
+        }
         call.resolve(result);
     }
 
     // Aliases
-    @PluginMethod public void startService(PluginCall call) { startPureShield(call); }
-    @PluginMethod public void stopService(PluginCall call)  { stopPureShield(call); }
-    @PluginMethod public void isEnabled(PluginCall call)    { isRunning(call); }
-    @PluginMethod public void saveConfig(PluginCall call)   { setConfig(call); }
-    @PluginMethod public void loadConfig(PluginCall call)   { getConfig(call); }
+    @PluginMethod
+    public void startService(PluginCall call) {
+        startPureShield(call);
+    }
 
-    // ─────────────────────────────────────────────────────────────────────────
+    @PluginMethod
+    public void stopService(PluginCall call) {
+        stopPureShield(call);
+    }
+
+    @PluginMethod
+    public void isEnabled(PluginCall call) {
+        isRunning(call);
+    }
+
+    @PluginMethod
+    public void saveConfig(PluginCall call) {
+        setConfig(call);
+    }
+
+    @PluginMethod
+    public void loadConfig(PluginCall call) {
+        getConfig(call);
+    }
+
     // Helpers
-    // ─────────────────────────────────────────────────────────────────────────
-
     private JSObject configToJson(PureShieldConfig config) {
         JSObject result = new JSObject();
-        result.put("blurGender",           config.getBlurGender().toString());
-        result.put("blurStyle",            config.getBlurStyle().toString());
-        result.put("confidenceThreshold",  config.getConfidenceThreshold());
-        result.put("blurOpacity",          config.getBlurOpacity());
-        result.put("blurPaddingPct",       config.getBlurPaddingPct());
-        result.put("minFaceSizePct",       config.getMinFaceSizePct());
-        result.put("maxFaces",             config.getMaxFaces());
-        result.put("debugOverlay",         config.isDebugOverlay());
-        result.put("enabled",              config.isEnabled());
+        result.put("blurGender", config.getBlurGender().toString());
+        result.put("blurStyle", config.getBlurStyle().toString());
+        result.put("confidenceThreshold", config.getConfidenceThreshold());
+        result.put("blurOpacity", config.getBlurOpacity());
+        result.put("blurPaddingPct", config.getBlurPaddingPct());
+        result.put("minFaceSizePct", config.getMinFaceSizePct());
+        result.put("maxFaces", config.getMaxFaces());
+        result.put("debugOverlay", config.isDebugOverlay());
+        result.put("enabled", config.isEnabled());
         result.put("pauseOnBatteryBelow20", config.isPauseOnBatteryBelow20());
         return result;
     }
 
     private void notifyConfigChanged() {
-        if (PureShieldService.instance == null && !isServiceClassRunning(PureShieldService.class)) return;
+        if (PureShieldService.instance == null && !isServiceClassRunning(PureShieldService.class)) {
+            return;
+        }
         Intent intent = new Intent(getContext(), PureShieldService.class);
         intent.setAction(PureShieldService.Actions.UPDATE_CONFIG);
-        startPureShieldService(intent);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getContext().startForegroundService(intent);
+        } else {
+            getContext().startService(intent);
+        }
     }
 
     private void resolveGranted(PluginCall call, boolean granted) {
@@ -425,8 +507,7 @@ public class PureShieldPlugin extends Plugin {
     }
 
     private boolean isPureShieldRunning() {
-        PureShieldService service = PureShieldService.instance;
-        return service != null && service.isPureShieldRunning();
+        return PureShieldService.instance != null && PureShieldService.instance.isPureShieldRunning();
     }
 
     private void startPureShieldService(Intent intent) {
@@ -439,9 +520,13 @@ public class PureShieldPlugin extends Plugin {
 
     private boolean isServiceClassRunning(Class<?> serviceClass) {
         ActivityManager manager = (ActivityManager) getContext().getSystemService(Context.ACTIVITY_SERVICE);
-        if (manager == null) return false;
+        if (manager == null) {
+            return false;
+        }
         for (ActivityManager.RunningServiceInfo service : manager.getRunningServices(Integer.MAX_VALUE)) {
-            if (serviceClass.getName().equals(service.service.getClassName())) return true;
+            if (serviceClass.getName().equals(service.service.getClassName())) {
+                return true;
+            }
         }
         return false;
     }

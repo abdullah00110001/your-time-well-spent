@@ -1,5 +1,10 @@
+/**
+ * CommunityWakeFeed — the Rise community tab.
+ * English-only UI: dawn hero header, live waker counters, feed/map views,
+ * status composer, weekly recap and privacy sheets.
+ */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Settings, BarChart3, List, Map as MapIcon, Sparkles, Send } from 'lucide-react';
+import { Settings, BarChart3, List, Map as MapIcon, Sparkles, Send, Sunrise } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -123,7 +128,7 @@ function StatusUpdateBar({
       <Input
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="তোমার সকালের status লিখো…"
+        placeholder="How did your morning start?"
         className="flex-1 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 px-1 text-sm"
         maxLength={120}
         onKeyDown={(e) => {
@@ -147,16 +152,18 @@ function StatusUpdateBar({
 function EmptyFeed({ filter }: { filter: 'global' | 'city' | 'nearby' }) {
   return (
     <Card className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center border-dashed">
-      <Sparkles className="h-7 w-7 text-muted-foreground/60" />
+      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-muted/40">
+        <Sparkles className="h-5 w-5 text-muted-foreground/70" />
+      </div>
       <p className="text-sm font-medium text-foreground">
         {filter === 'nearby'
-          ? 'তোমার আশেপাশে এখনো কেউ ওঠেনি'
+          ? 'No one around you is up yet'
           : filter === 'city'
-            ? 'তোমার শহরে আজ এখনো কেউ ওঠেনি'
-            : 'আজ এখনো কেউ ওঠেনি'}
+            ? 'No one in your city is up yet today'
+            : 'No one is up yet today'}
       </p>
-      <p className="text-xs text-muted-foreground">
-        প্রথম হতে চাও? অ্যালার্ম set করো এবং সকালে উঠে check-in করো।
+      <p className="text-xs text-muted-foreground max-w-[240px]">
+        Be the first — set your alarm, wake up, and check in to inspire the circle.
       </p>
     </Card>
   );
@@ -217,11 +224,18 @@ export default function CommunityWakeFeed() {
       <MilestoneBanner globalCount={totalToday} />
 
       {/* Header card */}
-      <Card className="p-3 bg-card/60 border-border/60 backdrop-blur space-y-3">
+      <Card className="p-4 bg-card/60 border-border/60 backdrop-blur space-y-3">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-base" aria-hidden>🌅</span>
-            <h2 className="text-sm font-semibold text-foreground">আজকের Wakers</h2>
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/20 bg-gradient-to-br from-amber-400/25 to-orange-500/15">
+              <Sunrise className="h-4 w-4 text-amber-400" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-foreground">Today's Wakers</h2>
+              <p className="truncate text-[11px] text-muted-foreground">
+                {nextAlarmTime ? `Your next alarm: ${nextAlarmTime}` : 'No alarm set yet'}
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-1">
             <Button

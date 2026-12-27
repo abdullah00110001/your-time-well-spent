@@ -7,6 +7,8 @@ const MISSION_NAMES: Record<string, string> = {
   barcode: 'Barcode',
   typing: 'Typing',
   memory: 'Memory',
+  steps: 'Steps',
+  squats: 'Squats',
   none: 'Tap to dismiss',
 };
 

@@ -46,7 +46,7 @@ export function WeeklyRecapSheet({ open, onOpenChange, data }: Props) {
   if (!data) return null;
 
   const handleShare = async () => {
-    const text = `🌅 এই সপ্তাহে Rise এ ${data.daysWoken}/${data.totalDays} দিন উঠেছি!\nAvg: ${data.avgWakeTime} • Streak: 🔥${data.currentStreak} days\n#RiseApp #WakeWithPurpose`;
+    const text = `🌅 ${data.daysWoken}/${data.totalDays} mornings conquered on Rise this week!\nAvg: ${data.avgWakeTime} • Streak: 🔥${data.currentStreak} days\n#RiseApp #WakeWithPurpose`;
     if (navigator.share) {
       await navigator.share({ text });
     } else {
@@ -63,7 +63,7 @@ export function WeeklyRecapSheet({ open, onOpenChange, data }: Props) {
         className="bg-[#0A0A0F] border-white/10 text-white rounded-t-3xl max-h-[88vh] overflow-y-auto"
       >
         <SheetHeader className="text-left pb-2">
-          <SheetTitle className="text-white text-xl">📊 এই সপ্তাহের Recap</SheetTitle>
+          <SheetTitle className="text-white text-xl">📊 This Week's Recap</SheetTitle>
         </SheetHeader>
 
         {/* Progress ring style summary */}
@@ -90,9 +90,9 @@ export function WeeklyRecapSheet({ open, onOpenChange, data }: Props) {
           <div>
             <p className="text-2xl font-bold text-white">
               {data.daysWoken}
-              <span className="text-white/40 text-base font-normal">/{data.totalDays} দিন</span>
+              <span className="text-white/40 text-base font-normal">/{data.totalDays} days</span>
             </p>
-            <p className="text-xs text-white/50 mt-0.5">এই সপ্তাহে উঠেছো</p>
+            <p className="text-xs text-white/50 mt-0.5">Mornings you rose this week</p>
             <div className="flex items-center gap-1 mt-1 text-[#FFD740] text-xs">
               <Flame className="h-3 w-3" />
               <span>{data.currentStreak} day streak</span>
@@ -102,7 +102,7 @@ export function WeeklyRecapSheet({ open, onOpenChange, data }: Props) {
 
         {/* Personal stats */}
         <div className="rounded-2xl bg-[#111118] border border-white/[0.06] px-4 py-1 mb-3">
-          <p className="text-xs text-white/40 pt-3 pb-1 uppercase tracking-widest">তোমার Stats</p>
+          <p className="text-xs text-white/40 pt-3 pb-1 uppercase tracking-widest">Your Stats</p>
           <StatRow icon={<Clock className="h-3.5 w-3.5" />} label="Avg wake time" value={data.avgWakeTime} />
           <StatRow icon={<Star className="h-3.5 w-3.5" />} label="Best day" value={data.bestDay} color="#FFD740" />
           <StatRow icon={<Flame className="h-3.5 w-3.5" />} label="Current streak" value={`${data.currentStreak} days`} color="#FF6B6B" />
@@ -110,9 +110,9 @@ export function WeeklyRecapSheet({ open, onOpenChange, data }: Props) {
 
         {/* City stats */}
         <div className="rounded-2xl bg-[#111118] border border-white/[0.06] px-4 py-1 mb-5">
-          <p className="text-xs text-white/40 pt-3 pb-1 uppercase tracking-widest">তোমার শহরে</p>
-          <StatRow icon={<Users className="h-3.5 w-3.5" />} label="মোট wakers" value={`${data.cityTotalWakers} জন`} />
-          <StatRow icon={<Clock className="h-3.5 w-3.5" />} label="সবচেয়ে early" value={data.cityEarliestWake} />
+          <p className="text-xs text-white/40 pt-3 pb-1 uppercase tracking-widest">In Your City</p>
+          <StatRow icon={<Users className="h-3.5 w-3.5" />} label="Total wakers" value={`${data.cityTotalWakers}`} />
+          <StatRow icon={<Clock className="h-3.5 w-3.5" />} label="Earliest riser" value={data.cityEarliestWake} />
           <StatRow icon={<Star className="h-3.5 w-3.5" />} label="Most active day" value={data.cityMostActiveDay} color="#FFD740" />
         </div>
 
@@ -121,7 +121,7 @@ export function WeeklyRecapSheet({ open, onOpenChange, data }: Props) {
             onClick={handleShare}
             className="flex-1 bg-[#6C63FF] hover:bg-[#5b52ff] text-white gap-2"
           >
-            <Share2 className="h-4 w-4" /> Share করো
+            <Share2 className="h-4 w-4" /> Share
           </Button>
           <Button
             variant="outline"

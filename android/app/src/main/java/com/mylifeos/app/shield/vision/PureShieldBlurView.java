@@ -22,7 +22,7 @@ public class PureShieldBlurView extends View {
 
     private BlurStyle blurStyle    = BlurStyle.BLUR;
     private int       overlayAlpha = 255;
-    private boolean   debugOverlay = false;
+    private boolean   debugOverlay = false; // Debug box disabled by default
     private Bitmap    sourceBitmap = null;
     private float     faceAngle    = 0f;   // ✅ rotation angle (degrees)
 
@@ -66,6 +66,13 @@ public class PureShieldBlurView extends View {
             try { old.recycle(); } catch (Throwable ignored) {}
         }
         invalidate();
+    }
+
+    public void releaseBitmap() {
+        if (sourceBitmap != null && !sourceBitmap.isRecycled()) {
+            try { sourceBitmap.recycle(); } catch (Throwable ignored) {}
+        }
+        sourceBitmap = null;
     }
 
     public void setOverlayOpacity(int opacityPercent) {

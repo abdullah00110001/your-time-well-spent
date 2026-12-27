@@ -146,7 +146,7 @@ export function usePushNotifications() {
         const { title, body, data } = notification;
 
         // Handle WAKE_UP_CALL — schedule a native alarm 5 seconds out
-        if (data?.type === 'WAKE_UP_CALL' && isNative) {
+        if (false && data?.type === 'WAKE_UP_CALL' && isNative) { // native WakePushService already rings the alarm
           try {
             const wakeUuid = `wakeup-${data.session_id}-${Date.now()}`;
             const numericId = uuidToNumericId(wakeUuid);
@@ -240,10 +240,12 @@ export function usePushNotifications() {
     }
   }, []);
 
-  // NOTE: We deliberately do NOT auto-register for push on login.
-  // Push registration is opt-in: the user must explicitly enable it from Settings,
-  // which calls `registerPush()`. Auto-registering on login was crashing the app
-  // on Android when FCM registration failed.
+  // Auto-register for FCM push notifications when user is authenticated on native device
+  useEffect(() => {
+    if (isNative && user && !registeredRef.current) {
+      registerPush().catch((err) => console.warn('[Push] Auto-register failed:', err));
+    }
+  }, [user, registerPush]);
 
   return { permissionStatus, token, registerPush };
 }

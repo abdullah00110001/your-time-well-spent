@@ -61,6 +61,10 @@ export interface NightToRiseConfig {
    * attached. Spec default: 10 hours. Mirrored to native preferences.
    */
   safetyCapHours: number;
+  /** Picture on the native Sleep Guard block card (key, see CardArtworkPicker). */
+  sleepCardTheme: string;
+  /** Picture on the native Rise Guard block card. */
+  riseCardTheme: string;
 }
 
 export type SleepGuardEndMode = NightToRiseConfig['sleepGuardEndMode'];
@@ -113,10 +117,28 @@ export const DEFAULT_CONFIG: NightToRiseConfig = {
   sleepGuardEndMode: 'until-alarm',
   sleepGuardDurationMinutes: 180,
   safetyCapHours: 10,
+  sleepCardTheme: 'default',
+  riseCardTheme: 'default',
 };
 
-/** SECTION 4 — strict mode commits the user for 24 hours. */
+/**
+ * SECTION 4 — strict mode holds settings until the NEXT MORNING (next
+ * occurrence of the rise-alarm time, or 06:00 with no alarm). The constant
+ * below stays only as a safety cap; use nextMorningLockUntil() for deadlines.
+ */
 export const STRICT_LOCK_MS = 24 * 60 * 60 * 1000;
+
+/** ISO timestamp of the next morning strict-lock release. */
+export function nextMorningLockUntil(riseTime?: string | null): string {
+  const raw = riseTime && riseTime.includes(':') ? riseTime : '06:00';
+  const parts = raw.split(':');
+  const h = Number.isFinite(Number(parts[0])) ? Number(parts[0]) : 6;
+  const m = Number.isFinite(Number(parts[1])) ? Number(parts[1]) : 0;
+  const target = new Date();
+  target.setHours(h, m, 0, 0);
+  if (target.getTime() <= Date.now()) target.setDate(target.getDate() + 1);
+  return target.toISOString();
+}
 
 /** Reasons offered when pausing for one night. */
 export const PAUSE_REASONS = ['Travel', 'Emergency', 'Illness', 'Other'] as const;

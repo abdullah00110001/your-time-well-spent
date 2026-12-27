@@ -29,6 +29,7 @@ import { OfflineGuardProvider } from "@/components/OfflineGuard";
 // Pages Import
 import Auth from "./pages/Auth";
 import LandingPage from "./pages/LandingPage";
+import LovableChatGuide from "./pages/LovableChatGuide";
 import Features from "./pages/marketing/Features";
 import Permissions from "./pages/marketing/Permissions";
 import Privacy from "./pages/marketing/Privacy";
@@ -162,6 +163,7 @@ const AppContent = () => {
       <JoinByInviteHandler />
       <Routes>
         <Route path="/" element={<LandingPage />} />
+        <Route path="/lovable-chat-guide" element={<LovableChatGuide />} />
         <Route path="/auth" element={<Auth />} />
         <Route path="/download" element={<DownloadApp />} />
         <Route path="/reset-password" element={<ResetPassword />} />
@@ -181,6 +183,10 @@ const AppContent = () => {
         <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
         <Route path="/activity-log" element={<ActivityLog />} />
+        <Route path="/log" element={<ActivityLog />} />
+        <Route path="/logs" element={<ActivityLog />} />
+        <Route path="/debug-log" element={<ActivityLog />} />
+        <Route path="/debug/log" element={<ActivityLog />} />
         <Route path="/activity-log/:source" element={<ProtectedRoute><ActivityLog /></ProtectedRoute>} />
         <Route path="/wrapped" element={<ProtectedRoute><YearEndWrapped /></ProtectedRoute>} />
         <Route path="/export" element={<ProtectedRoute><DataExport /></ProtectedRoute>} />

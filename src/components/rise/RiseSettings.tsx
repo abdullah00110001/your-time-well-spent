@@ -8,13 +8,14 @@ import { Label } from '@/components/ui/label';
 import {
   Rocket, AlarmClock, X, Settings, Bell, MessageSquare,
   ShieldCheck, BatteryMedium, Volume2, Smartphone, ChevronRight,
-  Shield, Zap, Lock, Moon, Globe, Music, Vibrate, Clock, TrendingUp,
+  Shield as ShieldIcon, Zap, Lock, Moon, Globe, Music, Vibrate, Clock, TrendingUp,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { isNative } from '@/lib/capacitor/platform';
 import { requestAllAlarmPermissions } from '@/lib/capacitor/nativeAlarm';
-import { requestNotificationPermission, openBatterySettings } from '@/lib/capacitor/permissions';
+import { requestNotificationPermission, openBatterySettings, requestDeviceAdminPermission } from '@/lib/capacitor/permissions';
+import ShieldPlugin from '@/lib/capacitor/shieldPlugin';
 import { useGroupSettings } from '@/hooks/useGroupSettings';
 import { toast } from 'sonner';
 import { NightToRiseCard } from './night-to-rise/NightToRiseCard';
@@ -142,6 +143,14 @@ export function RiseSettings() {
   const [cityInput, setCityInput] = useState(settings.city);
 
   // Hydrate from native/web persistence on mount
+    useEffect(() => {
+    if (isNative) {
+      ShieldPlugin.isDeviceAdminActive().then(({ active }) => {
+        if (active) setPreventUninstallState(true);
+      }).catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     (async () => {
       const [a, b, c, d, e, f, g, rUri, rName, vol, vib, snz, cre] = await Promise.all([
@@ -179,7 +188,18 @@ export function RiseSettings() {
   const setUseBuiltInSpeaker = (v: boolean) => { setUseBuiltInSpeakerState(v); saveStr(PK.useBuiltInSpeaker, String(v)); };
   const setShowNextAlarmNotification = (v: boolean) => { setShowNextAlarmNotificationState(v); saveStr(PK.showNextAlarmNotif, String(v)); };
   const setPreventLastMinuteEdits = (v: boolean) => { setPreventLastMinuteEditsState(v); saveStr(PK.preventLastMinuteEdits, String(v)); };
-  const setPreventUninstall = (v: boolean) => { setPreventUninstallState(v); saveStr(PK.preventUninstall, String(v)); };
+  const setPreventUninstall = async (v: boolean) => {
+    setPreventUninstallState(v);
+    await saveStr(PK.preventUninstall, String(v));
+    if (v && isNative) {
+      try {
+        await requestDeviceAdminPermission();
+        toast.success('Device admin enabled for uninstall protection');
+      } catch (e) {
+        toast.error('Device admin permission could not be granted');
+      }
+    }
+  };
   const setAutoDismissMinutes = (v: number) => { setAutoDismissMinutesState(v); saveStr(PK.autoDismissMinutes, String(v)); };
   const setMuteDuringMission = (v: boolean) => { setMuteDuringMissionState(v); saveStr(PK.muteDuringMission, String(v)); };
   const setMuteLimit = (v: number) => { setMuteLimitState(v); saveStr(PK.muteLimit, String(v)); };
@@ -453,7 +473,7 @@ export function RiseSettings() {
           <SettingItem icon={<Volume2 className="h-5 w-5" />} title="Use built-in speaker" description="Prefer device speaker for alarms" hasSwitch switchValue={useBuiltInSpeaker} onSwitchChange={setUseBuiltInSpeaker} />
           <SettingItem icon={<Smartphone className="h-5 w-5" />} title="Show next alarm notification" hasSwitch switchValue={showNextAlarmNotification} onSwitchChange={setShowNextAlarmNotification} />
           <SettingItem icon={<Lock className="h-5 w-5" />} title="Prevent last-minute edits" value={preventLastMinuteEdits ? 'On' : 'Off'} hasChevron onClick={togglePreventLastMinuteEdits} iconColor="text-primary" />
-          <SettingItem icon={<Shield className="h-5 w-5" />} title="Discourage uninstall during alarm" hasSwitch switchValue={preventUninstall} onSwitchChange={setPreventUninstall} />
+          <SettingItem icon={<ShieldIcon className="h-5 w-5" />} title="Discourage uninstall during alarm" hasSwitch switchValue={preventUninstall} onSwitchChange={setPreventUninstall} />
         </CardContent>
       </Card>
 

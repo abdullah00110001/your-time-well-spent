@@ -32,7 +32,7 @@ public class NightToRiseLockScreen extends Activity {
     public static final String EXTRA_MESSAGE = "message";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private static final long CARD_DISPLAY_MS = 10_000L;
+    private static final long CARD_DISPLAY_MS = 30_000L;
     private final Runnable autoHome = this::goHome;
     private NightToRiseBlockCard.Handles ui;
     private long endMs;
@@ -43,7 +43,18 @@ public class NightToRiseLockScreen extends Activity {
         if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); }
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // [CARD-SWAP] card-only: nothing painted behind it, window stays transparent.
-        getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        getWindow().setBackgroundDrawable(new ColorDrawable(0xFF090D1A));
+        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            );
+        }
         ShieldAccessibilityService.dismissBlockingOverlay();
         render(getIntent());
         com.mylifeos.app.LifeLog.i("N2RLockScreen", "shown for " + getIntent().getStringExtra(EXTRA_PACKAGE));

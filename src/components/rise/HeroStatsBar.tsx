@@ -41,7 +41,7 @@ export function HeroStatsBar({ globalCount, cityCount, nearbyCount, activeFilter
     {
       mode: 'global' as FilterMode,
       icon: Globe,
-      label: 'সারা বিশ্বে',
+      label: 'Worldwide',
       count: globalCount,
       color: '#6C63FF',
       alwaysShow: true,
@@ -49,7 +49,7 @@ export function HeroStatsBar({ globalCount, cityCount, nearbyCount, activeFilter
     {
       mode: 'city' as FilterMode,
       icon: Building2,
-      label: 'শহরে',
+      label: 'City',
       count: cityCount,
       color: '#FFD740',
       alwaysShow: false,
@@ -57,7 +57,7 @@ export function HeroStatsBar({ globalCount, cityCount, nearbyCount, activeFilter
     {
       mode: 'nearby' as FilterMode,
       icon: MapPin,
-      label: 'কাছে',
+      label: 'Nearby',
       count: nearbyCount,
       color: '#00E676',
       alwaysShow: false,

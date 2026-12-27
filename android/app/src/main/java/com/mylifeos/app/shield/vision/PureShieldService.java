@@ -84,10 +84,15 @@ public class PureShieldService extends Service {
     private final AtomicBoolean isRunning    = new AtomicBoolean(false);
 
     private PureShieldConfig config;
+    private boolean isScreenOn = true;
+    private BroadcastReceiver screenReceiver;
     private Set<String> targetPackages          = new HashSet<>();
     private String      currentForegroundPackage = "";
     private long        lastForegroundSignalAtMs = 0L;
     private boolean     restartOnDestroy         = true;
+
+    private long lastNsfwRunTime = 0;
+    private NsfwResult cachedNsfwResult = null;
 
     // ✅ Debug counters
     public static final AtomicInteger totalFramesProcessed = new AtomicInteger(0);
@@ -107,9 +112,9 @@ public class PureShieldService extends Service {
     public static volatile String lastModelStatusReason = null;
 
     // Anti-flicker
-    private static final int   MISS_GRACE_FRAMES = 4;
-    private static final long  STICKY_TTL_MS     = 900;
-    private static final float SMOOTH_LERP       = 0.45f;
+    private static final int   MISS_GRACE_FRAMES = 8;
+    private static final long  STICKY_TTL_MS     = 1500;
+    private static final float SMOOTH_LERP       = 0.65f;
     private static final float MATCH_IOU         = 0.20f;
     private int         missFrameCount  = 0;
     private long        lastFaceFrameAtMs = 0L;
@@ -118,7 +123,7 @@ public class PureShieldService extends Service {
     // DETECT_THRESHOLD now comes from PureShieldConfig.confidenceThreshold (clamped [0.05,0.95]).
     private static final float NMS_IOU_THRESHOLD     = 0.25f;
     private static final float DEFAULT_MIN_FACE_FRAC = 0.02f;
-    private static final float MAX_FACE_FRAC         = 0.85f;
+    private static final float MAX_FACE_FRAC         = 0.98f;
     private static final int   DEFAULT_MAX_FACE_OVERLAYS = 100;
 
     // ✅ Fix 2 — Body extend: face নিচে কতটুকু extend করবো
@@ -161,6 +166,23 @@ public class PureShieldService extends Service {
         createNotificationChannel();
         registerDisplayListener();
 
+        // ✅ FIX: Register Screen On/Off Receiver
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                    isScreenOn = false;
+                    clearAllOverlays();
+                } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                    isScreenOn = true;
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(screenReceiver, filter);
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, buildNotification(),
@@ -195,6 +217,13 @@ public class PureShieldService extends Service {
                 isRunning.set(false);
                 clearAllOverlays();
                 cancelNotification();
+                // ✅ FIX: Reset counters on stop
+                totalFramesProcessed.set(0);
+                totalFacesDetected.set(0);
+                totalFacesBlurred.set(0);
+                lastInferenceMs.set(0);
+                lastOverlayCount = 0;
+                lastDebugMessage = "Stopped by user";
                 stopSelf();
                 break;
             case Actions.UPDATE_CONFIG:
@@ -214,6 +243,9 @@ public class PureShieldService extends Service {
 
     @Override
     public void onDestroy() {
+        if (screenReceiver != null) {
+            try { unregisterReceiver(screenReceiver); } catch (Exception ignored) {}
+        }
         if (adaptiveEngine != null) adaptiveEngine.destroy();
         isRunning.set(false);
         unregisterDisplayListener();
@@ -601,10 +633,11 @@ public class PureShieldService extends Service {
 
     private void captureAndProcess() {
         if (!isRunning.get() || isProcessing.get()) return;
+        if (!isScreenOn) return; // ✅ FIX: স্ক্রিন অফ থাকলে কোনো প্রসেসিং হবে না
 
         boolean noTargets  = targetPackages.isEmpty();
         boolean noFgSignal = currentForegroundPackage == null || currentForegroundPackage.isEmpty()
-            || SystemClock.elapsedRealtime() - lastForegroundSignalAtMs > 5000;
+            || SystemClock.elapsedRealtime() - lastForegroundSignalAtMs > 30000;
         boolean isOurTarget = isTargetAppInForeground();
 
         if (noTargets || noFgSignal || !isOurTarget) {
@@ -715,7 +748,13 @@ public class PureShieldService extends Service {
 
         List<RectF> faceBoxesForNsfw = new ArrayList<>();
         for (DetectedFace face : faces) faceBoxesForNsfw.add(face.box);
-        NsfwResult nsfwResult = getActiveNsfwClassifier().classify(bitmap, faceBoxesForNsfw);
+        // ✅ FIX: Run NSFW classifier only once every 3 seconds to save CPU
+        long now = System.currentTimeMillis();
+        if (now - lastNsfwRunTime > 3000 || cachedNsfwResult == null) {
+            cachedNsfwResult = getActiveNsfwClassifier().classify(bitmap, faceBoxesForNsfw);
+            lastNsfwRunTime = now;
+        }
+        NsfwResult nsfwResult = cachedNsfwResult;
         nsfwLastExplicit = nsfwResult.isExplicit();
         if (nsfwResult.isExplicit()) {
             if (!nsfwResult.regions.isEmpty()) {
@@ -729,6 +768,13 @@ public class PureShieldService extends Service {
         }
 
         List<RectF> toBlur = smoothRegions(rawBlur);
+        
+        // ✅ FIX: ১০টির বেশি ফেস থাকলে বা ইউজার চাইলে ফুল স্ক্রিন ব্লার
+        if (toBlur.size() > 10 || (config != null && config.isFullScreenBlur())) {
+            toBlur.clear();
+            toBlur.add(new RectF(0, 0, screenWidth, screenHeight));
+        }
+        
         lastBlurRegions = toBlur;
 
         // Crop bitmap regions for real blur
@@ -847,7 +893,7 @@ public class PureShieldService extends Service {
         if (mlKitFaceDetector == null || src == null || src.isRecycled()) return Collections.emptyList();
         try {
             List<Face> faces = Tasks.await(
-                mlKitFaceDetector.process(InputImage.fromBitmap(src, 0)), 650, TimeUnit.MILLISECONDS);
+                mlKitFaceDetector.process(InputImage.fromBitmap(src, 0)), 1500, TimeUnit.MILLISECONDS);
             List<DetectedFace> boxes = new ArrayList<>();
             int bw = Math.max(1, src.getWidth()), bh = Math.max(1, src.getHeight());
             float minFaceFrac = Math.max(DEFAULT_MIN_FACE_FRAC, (config != null ? config.getMinFaceSizePct() : 2) / 100f);
@@ -1071,6 +1117,9 @@ public class PureShieldService extends Service {
     private void updateOverlays(List<RectF> regions, List<Bitmap> crops, List<Float> angles) {
         while (blurOverlays.size() > regions.size()) {
             View v = blurOverlays.remove(blurOverlays.size() - 1);
+            if (v instanceof PureShieldBlurView) {
+                try { ((PureShieldBlurView) v).releaseBitmap(); } catch (Throwable ignored) {}
+            }
             try { windowManager.removeView(v); } catch (Exception ignored) {}
         }
         while (blurOverlays.size() < regions.size()) {
@@ -1118,8 +1167,10 @@ public class PureShieldService extends Service {
         if (rect.width() <= 0 || rect.height() <= 0) return;
         WindowManager.LayoutParams p = (WindowManager.LayoutParams) view.getLayoutParams();
         if (p == null) return;
-        p.x = (int) rect.left; p.y = (int) rect.top;
-        p.width = (int) rect.width(); p.height = (int) rect.height();
+        p.x = Math.round(rect.left); 
+        p.y = Math.round(rect.top);
+        p.width = Math.round(rect.width()); 
+        p.height = Math.round(rect.height());
         try { windowManager.updateViewLayout(view, p); }
         catch (Exception e) { Log.w(TAG, "Overlay update failed: " + e.getMessage()); }
     }
@@ -1127,6 +1178,9 @@ public class PureShieldService extends Service {
     private void clearAllOverlays() {
         new Handler(Looper.getMainLooper()).post(() -> {
             for (View v : blurOverlays) {
+                if (v instanceof PureShieldBlurView) {
+                    try { ((PureShieldBlurView) v).releaseBitmap(); } catch (Throwable ignored) {}
+                }
                 try { windowManager.removeView(v); } catch (Exception ignored) {}
             }
             blurOverlays.clear();
@@ -1149,19 +1203,19 @@ public class PureShieldService extends Service {
         float w = right - left;
         float h = bottom - top;
 
-        // Padding from config
-        float padPct = (config != null ? config.getBlurPaddingPct() : 15) / 100f;
-        float padX   = w * padPct;
-        float padY   = h * padPct;
-
-        // ✅ Body extend — নিচে face height এর BODY_EXTEND_FRAC অতিরিক্ত
-        float bodyExtend = h * BODY_EXTEND_FRAC;
+        // ✅ Smart Padding (স্মার্ট প্যাডিং)
+        // কান ঢাকতে ডানে-বামে ৪০% বাড়তি জায়গা
+        float padX = w * 0.40f; 
+        // চুল ও কপাল ঢাকতে ওপরে ৬০% বাড়তি জায়গা
+        float padTop = h * 0.60f; 
+        // গলা ও বুুক ঢাকতে নিচে ১.৫ গুণ বাড়তি জায়গা
+        float padBottom = h * 1.50f; 
 
         return new RectF(
-            Math.max(0,            left   - padX),
-            Math.max(0,            top    - padY),
-            Math.min(screenWidth,  right  + padX),
-            Math.min(screenHeight, bottom + padY + bodyExtend)
+            Math.max(0, left - padX),
+            Math.max(0, top - padTop),
+            Math.min(screenWidth, right + padX),
+            Math.min(screenHeight, bottom + padBottom)
         );
     }
 
@@ -1248,6 +1302,11 @@ public class PureShieldService extends Service {
         stopIntent.setAction(Actions.STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 1, stopIntent,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        Intent pauseIntent = new Intent(this, PureShieldService.class);
+        pauseIntent.setAction(Actions.STOP); // Pause is essentially a stop for now
+        PendingIntent pausePi = PendingIntent.getService(this, 3, pauseIntent,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String stats = "Frames: " + totalFramesProcessed.get()
             + " | Faces: " + totalFacesDetected.get()
             + " | Blurred: " + totalFacesBlurred.get();
@@ -1257,6 +1316,7 @@ public class PureShieldService extends Service {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true).setSilent(true)
             .addAction(R.drawable.ic_shield, "Stop", stopPi)
+            .addAction(R.drawable.ic_shield, "Pause", pausePi)
             .build();
     }
 

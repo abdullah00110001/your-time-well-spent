@@ -1,30 +1,29 @@
 package com.mylifeos.app.nighttorise;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
@@ -32,26 +31,54 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * [N2R-CARD] Card-only Sleep/Rise block UI, illustrated version.
+ * ============================================================================
+ * [N2R-CARD] MAIN FILE — Sleep to Rise block card (1 of 3)
+ * ============================================================================
  *
- * Adds a small painted scene (night sky + moon + cottage for Sleep, sunrise +
- * clouds + cottage for Rise) above the same text/stat/button layout the
- * simple card already had. Everything is drawn once in onDraw() — there is
- * deliberately NO looping animation here (no twinkling stars, no drifting
- * clouds): this screen can be rebuilt often by its callers, and a Handler or
- * ValueAnimator left running across rebuilds is exactly the kind of thing
- * that caused real problems before. The only animation is the one-shot
- * entrance fade the card already used.
+ * The card system is exactly three files:
  *
- * Public API (Handles, build()) is unchanged from the previous version, so
- * NightToRiseBlockActivity, BlockingOverlay and NightToRiseLockScreen all
- * keep working without changes.
+ *   NightToRiseBlockCard.java   (this file)
+ *       - picks WHICH card to show (Sleep or Rise) and WHICH artwork,
+ *       - reads the user's saved artwork choice from Android preferences,
+ *       - holds the shared tools both cards use (card shell, drawing pen).
+ *
+ *   NightToRiseSleepScenes.java
+ *       - the whole Sleep Guard card: its pictures, colours, label, icon.
+ *
+ *   NightToRiseRiseScenes.java
+ *       - the whole Rise Guard card: its pictures, colours, label, icon.
+ *
+ * Callers never change: they call build(ctx, isRise) and get Handles back.
+ * The saved artwork is applied automatically for every caller
+ * (NightToRiseBlockActivity, NightToRiseLockScreen, BlockingOverlay).
+ *
+ * Artwork choice is saved by NightToRisePlugin.setCardThemes() into the
+ * "night_to_rise_prefs" file under the keys below, as plain text keys
+ * ("default", "lake", ...). Unknown / old values always fall back to default.
+ * ============================================================================
  */
 public final class NightToRiseBlockCard {
 
     private NightToRiseBlockCard() {}
 
-    /** Live widgets the caller (the Activity) updates and attaches listeners to. */
+    // ------------------------------------------------------------------
+    // Saved artwork choice (written by NightToRisePlugin.setCardThemes)
+    // ------------------------------------------------------------------
+    public static final String PREFS            = "night_to_rise_prefs";
+    public static final String K_SLEEP_THEME    = "sleepCardTheme";
+    public static final String K_RISE_THEME     = "riseCardTheme";
+
+    // Theme ids. 0 is always the original picture of that side.
+    public static final int THEME_DEFAULT = 0;
+    // Sleep pictures
+    public static final int THEME_LAKE    = 1;
+    public static final int THEME_CABIN   = 2;
+    public static final int THEME_HARBOR  = 3;
+    // Rise pictures
+    public static final int THEME_MEADOW  = 1;
+    public static final int THEME_PEAKS   = 2;
+
+    /** Live widgets the caller (Activity / overlay) updates and attaches listeners to. */
     public static final class Handles {
         public final View root;
         public final View content;
@@ -60,7 +87,7 @@ public final class NightToRiseBlockCard {
         public final TextView message;
         public final TextView countdown;
         public final View countdownBox;
-        /** The second stat box, e.g. "6:30 AM" / "ALARM". Set with setEndTime() or directly. */
+        /** The second stat box, e.g. "6:30 AM". Set with setEndTime() or directly. */
         public final TextView endTime;
         public final LinearLayout allowedContainer;
         public final Button home;
@@ -75,445 +102,51 @@ public final class NightToRiseBlockCard {
             this.allowedContainer = allowedContainer; this.home = home; this.override = override;
         }
 
-        /** Convenience: format and set an absolute epoch-ms end time, e.g. setEndTime(endMs). */
+        /** Format and set an absolute epoch-ms end time, e.g. setEndTime(endMs). */
         public void setEndTime(long epochMs) {
             if (endTime != null) endTime.setText(formatClock(epochMs));
         }
     }
 
-    private static int blend(int c, int with, float amount) {
-        int a = Math.round(Color.alpha(c) * (1 - amount) + Color.alpha(with) * amount);
-        int r = Math.round(Color.red(c) * (1 - amount) + Color.red(with) * amount);
-        int g = Math.round(Color.green(c) * (1 - amount) + Color.green(with) * amount);
-        int b = Math.round(Color.blue(c) * (1 - amount) + Color.blue(with) * amount);
-        return Color.argb(a, r, g, b);
-    }
-
-    private static int alpha(int c, int a) {
-        return Color.argb(a, Color.red(c), Color.green(c), Color.blue(c));
-    }
-
-    /** cheap, fixed pseudo-random sequence — same scene every time, no Random object kept around */
-    private static final class Rng {
-        private int seed;
-        Rng(int seed) { this.seed = seed; }
-        float next() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280f; }
-    }
-
     // ------------------------------------------------------------------
-    // The scene: sky + stars/moon (sleep) or sun/rays/clouds (rise) + hills + cottage.
-    // Drawn once; no animation loop.
-    // ------------------------------------------------------------------
-    private static final class SceneView extends View {
-        private final boolean rise;
-        private Bitmap cache; // drawn once at final size, then just blitted
-
-        SceneView(Context ctx, boolean rise) {
-            super(ctx);
-            this.rise = rise;
-        }
-
-        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
-            super.onSizeChanged(w, h, ow, oh);
-            if (w <= 0 || h <= 0) return;
-            try {
-                cache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                Canvas c = new Canvas(cache);
-                if (rise) drawRise(c, w, h); else drawSleep(c, w, h);
-            } catch (Throwable t) {
-                cache = null; // low-memory device: onDraw falls back to a flat colour
-            }
-        }
-
-        @Override protected void onDraw(Canvas c) {
-            if (cache != null && !cache.isRecycled()) {
-                c.drawBitmap(cache, 0, 0, null);
-            } else {
-                Paint p = new Paint();
-                p.setColor(rise ? 0xFF4A2242 : 0xFF151A3A);
-                c.drawRect(0, 0, getWidth(), getHeight(), p);
-            }
-        }
-
-        // ---------------- sleep scene ----------------
-        private void drawSleep(Canvas c, int w, int h) {
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-            // sky
-            p.setShader(new LinearGradient(0, 0, 0, h,
-                new int[]{0xFF060924, 0xFF141A55, 0xFF2B2470}, new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h, p);
-            p.setShader(null);
-
-            // soft nebula glow, top-right
-            p.setShader(new RadialGradient(w * 0.82f, h * 0.18f, w * 0.65f,
-                alpha(0xFF7C5CF0, 70), alpha(0xFF7C5CF0, 0), Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h, p);
-            p.setShader(null);
-
-            // stars
-            Rng r = new Rng(7);
-            p.setColor(Color.WHITE);
-            for (int i = 0; i < 34; i++) {
-                float x = r.next() * w, y = r.next() * h * 0.62f;
-                float rad = 0.6f + r.next() * 1.1f;
-                p.setAlpha(90 + (int) (r.next() * 120));
-                c.drawCircle(x, y, rad, p);
-            }
-            p.setAlpha(255);
-
-            // moon (crescent), upper area
-            float mr = Math.max(16f, h * 0.17f);
-            float mx = w * 0.62f, my = h * 0.32f;
-            p.setShader(new RadialGradient(mx, my, mr * 3.2f,
-                alpha(0xFFFFF2C8, 110), alpha(0xFFCFC2FF, 0), Shader.TileMode.CLAMP));
-            c.drawCircle(mx, my, mr * 3.2f, p);
-            p.setShader(null);
-
-            int save = c.saveLayer(mx - mr, my - mr, mx + mr, my + mr, null);
-            p.setShader(new LinearGradient(mx - mr, my - mr, mx + mr, my + mr,
-                0xFFFFFBE6, 0xFFE9DCA8, Shader.TileMode.CLAMP));
-            c.drawCircle(mx, my, mr, p);
-            p.setShader(null);
-            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
-            c.drawCircle(mx + mr * 0.42f, my - mr * 0.22f, mr * 0.86f, p);
-            p.setXfermode(null);
-            c.restoreToCount(save);
-
-            // hills (two layers) + cottage
-            drawHills(c, w, h, 0xFF101340, 0xFF232A55);
-            drawCottage(c, w * 0.13f, h * 0.885f, h * 0.1f, 0xFF0A0C2E, true);
-        }
-
-        // ---------------- rise scene ----------------
-        private void drawRise(Canvas c, int w, int h) {
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-            p.setShader(new LinearGradient(0, 0, 0, h,
-                new int[]{0xFF23123F, 0xFF6A2C6E, 0xFFD1506A, 0xFFF7955A, 0xFFFFC47D},
-                new float[]{0f, 0.36f, 0.62f, 0.82f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h, p);
-            p.setShader(null);
-
-            // sun + rays, low on the horizon
-            float sx = w * 0.5f, sy = h * 0.72f, sr = Math.max(14f, h * 0.15f);
-            p.setShader(new RadialGradient(sx, sy, h * 0.95f,
-                alpha(0xFFFFE9A8, 140), alpha(0xFFFFE9A8, 0), Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h, p);
-            p.setShader(null);
-
-            Paint ray = new Paint(Paint.ANTI_ALIAS_FLAG);
-            ray.setColor(0xFFFFF0B8);
-            double rl = h * 0.95;
-            for (int i = 0; i < 11; i++) {
-                double a1 = Math.toRadians(i * 360.0 / 11), a2 = a1 + 0.07;
-                ray.setAlpha(i % 2 == 0 ? 60 : 36);
-                Path path = new Path();
-                path.moveTo(sx, sy);
-                path.lineTo((float) (sx + Math.cos(a1) * rl), (float) (sy + Math.sin(a1) * rl));
-                path.lineTo((float) (sx + Math.cos(a2) * rl), (float) (sy + Math.sin(a2) * rl));
-                path.close();
-                c.drawPath(path, ray);
-            }
-
-            p.setShader(new RadialGradient(sx, sy, sr * 1.5f, alpha(0xFFFFE9A8, 90), alpha(0xFFFFE9A8, 0), Shader.TileMode.CLAMP));
-            c.drawCircle(sx, sy, sr * 1.5f, p);
-            p.setShader(null);
-            p.setShader(new RadialGradient(sx - sr * 0.3f, sy - sr * 0.3f, sr * 1.3f, 0xFFFFF6CF, 0xFFFFA03E, Shader.TileMode.CLAMP));
-            c.drawCircle(sx, sy, sr, p);
-            p.setShader(null);
-
-            // a few soft clouds
-            Rng r = new Rng(5);
-            Paint cloud = new Paint(Paint.ANTI_ALIAS_FLAG);
-            cloud.setColor(0xFFFFD9C4);
-            float[][] clouds = {{0.14f, 0.28f, 0.3f}, {0.6f, 0.2f, 0.3f}, {0.4f, 0.42f, 0.22f}};
-            for (float[] cl : clouds) {
-                float cx = w * cl[0], cy = h * cl[1], cw = w * cl[2], ch = cw * 0.3f;
-                cloud.setAlpha(80);
-                RectF rc = new RectF(cx, cy, cx + cw, cy + ch);
-                c.drawRoundRect(rc, ch / 2f, ch / 2f, cloud);
-                c.drawCircle(cx + cw * 0.32f, cy + ch * 0.1f, ch * 0.9f, cloud);
-                c.drawCircle(cx + cw * 0.58f, cy, ch * 1.2f, cloud);
-            }
-
-            // a couple of simple birds
-            Paint bird = new Paint(Paint.ANTI_ALIAS_FLAG);
-            bird.setStyle(Paint.Style.STROKE);
-            bird.setStrokeWidth(Math.max(1.2f, h * 0.006f));
-            bird.setStrokeCap(Paint.Cap.ROUND);
-            bird.setColor(0xFF3B1740);
-            bird.setAlpha(160);
-            float[][] birds = {{0.12f, 0.36f}, {0.2f, 0.42f}};
-            for (float[] b : birds) {
-                float bx = w * b[0], by = h * b[1], bw = w * 0.05f;
-                Path bp = new Path();
-                bp.moveTo(bx, by);
-                bp.quadTo(bx + bw * 0.25f, by - bw * 0.35f, bx + bw * 0.5f, by);
-                bp.quadTo(bx + bw * 0.75f, by - bw * 0.35f, bx + bw, by);
-                c.drawPath(bp, bird);
-            }
-
-            drawHills(c, w, h, 0xFF8D3A6B, 0xFF65284F);
-            drawCottage(c, w * 0.12f, h * 0.845f, h * 0.1f, 0xFF3B1740, false);
-        }
-
-        // ---------------- shared pieces ----------------
-        private void drawHills(Canvas c, int w, int h, int backColor, int frontColor) {
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setColor(backColor);
-            Path back = new Path();
-            back.moveTo(0, h * 0.78f);
-            back.cubicTo(w * 0.2f, h * 0.68f, w * 0.38f, h * 0.84f, w * 0.58f, h * 0.74f);
-            back.cubicTo(w * 0.78f, h * 0.64f, w * 0.9f, h * 0.7f, w, h * 0.76f);
-            back.lineTo(w, h); back.lineTo(0, h); back.close();
-            c.drawPath(back, p);
-
-            p.setColor(frontColor);
-            Path front = new Path();
-            front.moveTo(0, h * 0.9f);
-            front.cubicTo(w * 0.26f, h * 0.8f, w * 0.5f, h * 0.96f, w * 0.78f, h * 0.87f);
-            front.cubicTo(w * 0.9f, h * 0.84f, w * 0.96f, h * 0.85f, w, h * 0.88f);
-            front.lineTo(w, h); front.lineTo(0, h); front.close();
-            c.drawPath(front, p);
-        }
-
-        private void drawCottage(Canvas c, float x, float y, float u, int bodyColor, boolean lit) {
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setColor(bodyColor);
-            float cw = u * 1.5f, ch = u * 1.0f;
-            // chimney
-            c.drawRect(x + cw * 0.68f, y - ch - u * 0.7f, x + cw * 0.68f + u * 0.2f, y - ch + u * 0.55f, p);
-            // body
-            c.drawRect(x, y - ch, x + cw, y + 2, p);
-            // roof
-            Path roof = new Path();
-            roof.moveTo(x - u * 0.12f, y - ch + 1);
-            roof.lineTo(x + cw / 2f, y - ch - u * 0.72f);
-            roof.lineTo(x + cw + u * 0.12f, y - ch + 1);
-            roof.close();
-            c.drawPath(roof, p);
-            // window
-            if (lit) {
-                Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-                glow.setShader(new RadialGradient(x + cw * 0.5f, y - ch * 0.5f, u * 1.0f,
-                    alpha(0xFFFFD27A, 150), alpha(0xFFFFD27A, 0), Shader.TileMode.CLAMP));
-                c.drawCircle(x + cw * 0.5f, y - ch * 0.5f, u * 1.0f, glow);
-            }
-            Paint win = new Paint(Paint.ANTI_ALIAS_FLAG);
-            win.setColor(lit ? 0xFFFFD27A : 0x33FFFFFF);
-            float ww = cw * 0.34f, wh = ch * 0.4f;
-            c.drawRect(x + cw * 0.33f, y - ch * 0.76f, x + cw * 0.33f + ww, y - ch * 0.76f + wh, win);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Spec kept for backward compatibility with any caller using it; the
-    // Activity-driven callers (NightToRiseBlockActivity, NightToRiseLockScreen)
-    // set title/message/countdown themselves, same as before.
+    // Entry points
     // ------------------------------------------------------------------
 
-    /** Builds the card. {@code isRise} picks the palette/scene/copy; everything else is generic. */
+    /** Main entry point — uses the artwork the user picked in Sleep to Rise. */
     public static Handles build(Context ctx, boolean isRise) {
-        int a1 = isRise ? 0xFFFB923C : 0xFF6D6BF5;
-        int a2 = isRise ? 0xFFF43F5E : 0xFFB39BFF;
-        int tint = blend(a1, Color.WHITE, 0.7f);
-        int cardBottom = isRise ? 0xFF170B22 : 0xFF121629;
-        int colorText = 0xFFF6F7FF;
-        int colorText2 = 0xFFA9B0D6;
-
-        DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
-        float d = dm.density;
-        float em = Math.max(14f * d, Math.min(20f * d, 0.05f * Math.min(dm.widthPixels, dm.heightPixels)));
-
-        FrameLayout root = new FrameLayout(ctx);
-        root.setBackgroundColor(Color.TRANSPARENT); // [N2R-CARD] no painted backdrop — card only.
-        root.setClickable(true);
-        root.setFocusable(true);
-
-        ScrollView scroll = new ScrollView(ctx);
-        scroll.setFillViewport(true);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scroll.setVerticalScrollBarEnabled(false);
-        root.addView(scroll, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        LinearLayout page = new LinearLayout(ctx);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setGravity(Gravity.CENTER);
-        page.setPadding(0, Math.round(em), 0, Math.round(em));
-        scroll.addView(page, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        int cardW = Math.round(Math.min(em * 23f, dm.widthPixels - em * 2.2f));
-
-        // ---- outer card: clipped rounded corners so the scene's square bitmap
-        // corners don't poke out at the top ----
-        LinearLayout content = new LinearLayout(ctx);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setClipToOutline(true);
-        content.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(cardBottom);
-        cardBg.setCornerRadius(em * 1.9f);
-        content.setBackground(cardBg);
-        page.addView(content, new LinearLayout.LayoutParams(cardW, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // ---- scene header ----
-        FrameLayout sceneHolder = new FrameLayout(ctx);
-        SceneView scene = new SceneView(ctx, isRise);
-        sceneHolder.addView(scene, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, Math.round(em * 8.4f)));
-
-        TextView pill = new TextView(ctx);
-        pill.setText(isRise ? "RISE GUARD" : "SLEEP GUARD");
-        pill.setTextColor(Color.WHITE);
-        pill.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * 0.68f);
-        pill.setTypeface(Typeface.DEFAULT_BOLD);
-        pill.setLetterSpacing(0.06f);
-        pill.setPadding(Math.round(em * 0.75f), Math.round(em * 0.38f), Math.round(em * 0.75f), Math.round(em * 0.38f));
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(alpha(Color.BLACK, 70));
-        pillBg.setCornerRadius(em * 2f);
-        pillBg.setStroke(Math.max(1, Math.round(d)), alpha(Color.WHITE, 40));
-        pill.setBackground(pillBg);
-        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        pillLp.gravity = Gravity.TOP | Gravity.START;
-        pillLp.leftMargin = Math.round(em * 0.8f);
-        pillLp.topMargin = Math.round(em * 0.8f);
-        sceneHolder.addView(pill, pillLp);
-
-        content.addView(sceneHolder, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // ---- body ----
-        LinearLayout body = new LinearLayout(ctx);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.setPadding(Math.round(em * 1.4f), Math.round(em * 1.1f), Math.round(em * 1.4f), Math.round(em * 1.3f));
-        content.addView(body, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        TextView title = new TextView(ctx);
-        title.setTextColor(colorText);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * 1.45f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER);
-        title.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        titleLp.bottomMargin = Math.round(em * 0.3f);
-        body.addView(title, titleLp);
-
-        TextView message = new TextView(ctx);
-        message.setTextColor(colorText2);
-        message.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * 0.88f);
-        message.setGravity(Gravity.CENTER);
-        message.setLineSpacing(0, 1.3f);
-        message.setClickable(true); // kept clickable for any caller that wants tap-to-register-something
-        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        msgLp.bottomMargin = Math.round(em * 1.1f);
-        body.addView(message, msgLp);
-
-        // ---- stat row: countdown + end-time, side by side ----
-        LinearLayout statRow = new LinearLayout(ctx);
-        statRow.setOrientation(LinearLayout.HORIZONTAL);
-        GradientDrawable statBg = new GradientDrawable();
-        statBg.setColor(alpha(Color.WHITE, 14));
-        statBg.setCornerRadius(em * 1.1f);
-        statBg.setStroke(Math.max(1, Math.round(d)), alpha(Color.WHITE, 20));
-        statRow.setBackground(statBg);
-
-        TextView countdown = new TextView(ctx);
-        LinearLayout countdownBox = statCell(ctx, em, countdown, isRise ? "UNTIL UNLOCK" : "UNTIL WAKE-UP", colorText, colorText2);
-        statRow.addView(countdownBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        View divider = new View(ctx);
-        divider.setBackgroundColor(alpha(Color.WHITE, 16));
-        statRow.addView(divider, new LinearLayout.LayoutParams(Math.max(1, Math.round(d)), ViewGroup.LayoutParams.MATCH_PARENT));
-
-        TextView endTime = new TextView(ctx);
-        LinearLayout endBox = statCell(ctx, em, endTime, isRise ? "APPS UNLOCK" : "ALARM", colorText, colorText2);
-        statRow.addView(endBox, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout.LayoutParams statLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        statLp.bottomMargin = Math.round(em * 1.2f);
-        body.addView(statRow, statLp);
-
-        // allowed-apps chips container (rows added by the Activity, unchanged logic)
-        LinearLayout allowedContainer = new LinearLayout(ctx);
-        allowedContainer.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams allowedLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        allowedLp.bottomMargin = Math.round(em * 1.1f);
-        body.addView(allowedContainer, allowedLp);
-
-        // primary CTA — goes Home (does not lift the block)
-        Button home = new Button(ctx);
-        home.setText(isRise ? "Start my day" : "Good night");
-        home.setAllCaps(false);
-        home.setTypeface(Typeface.DEFAULT_BOLD);
-        home.setTextColor(Color.WHITE);
-        home.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * 1f);
-        GradientDrawable homeBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{a1, a2});
-        homeBg.setCornerRadius(em * 2.4f);
-        home.setBackground(homeBg);
-        home.setPadding(0, 0, 0, 0);
-        LinearLayout.LayoutParams homeLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Math.round(em * 3.1f));
-        homeLp.bottomMargin = Math.round(em * 0.7f);
-        body.addView(home, homeLp);
-
-        // secondary — the real safety valve (emergency unlock / strict wait), kept clearly
-        // visible when the caller chooses to show it (hidden by default via visibility).
-        Button override = new Button(ctx);
-        override.setAllCaps(false);
-        override.setTypeface(Typeface.DEFAULT_BOLD);
-        override.setTextColor(tint);
-        override.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * 0.85f);
-        GradientDrawable overrideBg = new GradientDrawable();
-        overrideBg.setColor(Color.TRANSPARENT);
-        overrideBg.setCornerRadius(em * 2.4f);
-        overrideBg.setStroke(Math.max(1, Math.round(d)), alpha(tint, 90));
-        override.setBackground(overrideBg);
-        override.setPadding(0, 0, 0, 0);
-        body.addView(override, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Math.round(em * 2.7f)));
-
-        content.setAlpha(0f);
-        content.setTranslationY(em * 0.6f);
-        content.animate().alpha(1f).translationY(0f).setDuration(260)
-            .setInterpolator(new DecelerateInterpolator()).start();
-
-        return new Handles(root, content, pill, title, message, countdown, countdownBox, endTime, allowedContainer, home, override);
+        return build(ctx, isRise, savedTheme(ctx, isRise));
     }
 
-    private static LinearLayout statCell(Context ctx, float em, TextView big, String label, int colorText, int colorText2) {
-        LinearLayout box = new LinearLayout(ctx);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setPadding(Math.round(em * 0.6f), Math.round(em * 0.75f), Math.round(em * 0.6f), Math.round(em * 0.75f));
-        big.setTextColor(colorText);
-        big.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * 1.25f);
-        big.setTypeface(Typeface.DEFAULT_BOLD);
-        big.setIncludeFontPadding(false);
-        big.setGravity(Gravity.CENTER);
-        box.addView(big, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView lbl = new TextView(ctx);
-        lbl.setText(label);
-        lbl.setTextColor(colorText2);
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_PX, em * 0.58f);
-        lbl.setLetterSpacing(0.07f);
-        lbl.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lblLp.topMargin = Math.round(em * 0.2f);
-        box.addView(lbl, lblLp);
-        return box;
+    /** Builds the card for the chosen side with an explicit theme id. */
+    public static Handles build(Context ctx, boolean isRise, int theme) {
+        try {
+            return isRise ? NightToRiseRiseScenes.build(ctx, theme)
+                          : NightToRiseSleepScenes.build(ctx, theme);
+        } catch (Throwable t) {
+            // Never leave the user without a card: retry with the original picture.
+            return isRise ? NightToRiseRiseScenes.build(ctx, THEME_DEFAULT)
+                          : NightToRiseSleepScenes.build(ctx, THEME_DEFAULT);
+        }
+    }
+
+    /** Reads the saved artwork for one side. Missing/unknown -> THEME_DEFAULT. */
+    public static int savedTheme(Context ctx, boolean isRise) {
+        try {
+            SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String key = sp.getString(isRise ? K_RISE_THEME : K_SLEEP_THEME, "default");
+            return isRise ? NightToRiseRiseScenes.themeFromKey(key)
+                          : NightToRiseSleepScenes.themeFromKey(key);
+        } catch (Throwable t) {
+            return THEME_DEFAULT;
+        }
+    }
+
+    /** Saves both artwork choices (called by the plugin). Unknown keys become "default". */
+    public static void saveThemes(Context ctx, String sleepKey, String riseKey) {
+        String s = NightToRiseSleepScenes.KEYS[NightToRiseSleepScenes.themeFromKey(sleepKey)];
+        String r = NightToRiseRiseScenes.KEYS[NightToRiseRiseScenes.themeFromKey(riseKey)];
+        ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(K_SLEEP_THEME, s).putString(K_RISE_THEME, r).apply();
     }
 
     /** Formats an absolute end time as a 12-hour clock string, e.g. "6:30 AM". */
@@ -522,6 +155,423 @@ public final class NightToRiseBlockCard {
             return new SimpleDateFormat("h:mm a", Locale.US).format(new Date(epochMs));
         } catch (Throwable t) {
             return "";
+        }
+    }
+
+    // ==================================================================
+    // SHARED CARD SHELL — same layout for both sides; each Scenes file
+    // fills a Style with its own picture, colours, label and icon.
+    // ==================================================================
+
+    /** Draws one picture into the top area of the card. */
+    interface SceneDrawer { void draw(Canvas c, int w, int h); }
+
+    /** Everything that makes a card "Sleep" or "Rise". Filled by the Scenes files. */
+    static final class Style {
+        String pillText;      // e.g. "SLEEP GUARD"
+        String icon;          // e.g. "☾"
+        String countdownLabel;// label under the countdown
+        String endLabel;      // label under the end time
+        int accent1, accent2; // main button gradient
+        int cardBottom;       // bottom colour of the card body
+        int fallback;         // top colour of the card body / flat fallback
+        SceneDrawer scene;
+    }
+
+    static Handles buildShell(Context ctx, Style st) {
+        final float d = ctx.getResources().getDisplayMetrics().density;
+
+        // Root: dim scrim over whatever is behind, card centred.
+        FrameLayout root = new FrameLayout(ctx);
+        root.setBackgroundColor(0xFF090D1A);
+        root.setClickable(true);
+        root.setFocusable(true);
+
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{st.fallback, st.cardBottom});
+        cardBg.setCornerRadius(28 * d);
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), 28 * d);
+            }
+        });
+        card.setElevation(12 * d);
+        int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+        int cardW = screenW;
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.gravity = Gravity.CENTER;
+        root.addView(card, cardLp);
+
+        // Picture area (drawn once into a cached bitmap; falls back to flat colour).
+        card.addView(new SceneView(ctx, st), new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (int) (190 * d)));
+
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (22 * d);
+        body.setPadding(pad, (int) (18 * d), pad, pad);
+        card.addView(body);
+
+        // Pill: icon + guard name
+        TextView pill = text(ctx, st.icon + "  " + st.pillText, 11, 0xFFFFFFFF, true);
+        pill.setLetterSpacing(0.12f);
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(0x26FFFFFF);
+        pillBg.setCornerRadius(100 * d);
+        pill.setBackground(pillBg);
+        pill.setPadding((int) (12 * d), (int) (5 * d), (int) (12 * d), (int) (5 * d));
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        body.addView(pill, pillLp);
+
+        TextView title = text(ctx, "", 26, 0xFFFFFFFF, true);
+        title.setPadding(0, (int) (12 * d), 0, (int) (4 * d));
+        body.addView(title);
+
+        TextView message = text(ctx, "", 15, 0xCCFFFFFF, false);
+        message.setLineSpacing(0, 1.2f);
+        body.addView(message);
+
+        // Stats row: countdown + end time
+        LinearLayout stats = new LinearLayout(ctx);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statsLp.topMargin = (int) (16 * d);
+        body.addView(stats, statsLp);
+
+        TextView countdown = text(ctx, "--:--", 22, 0xFFFFFFFF, true);
+        countdown.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        LinearLayout countdownBox = statBox(ctx, d, countdown, st.countdownLabel);
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        l1.rightMargin = (int) (5 * d);
+        stats.addView(countdownBox, l1);
+
+        TextView endTime = text(ctx, "—", 22, 0xFFFFFFFF, true);
+        LinearLayout endBox = statBox(ctx, d, endTime, st.endLabel);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        l2.leftMargin = (int) (5 * d);
+        stats.addView(endBox, l2);
+
+        // Allowed apps chips (filled by the caller), horizontally scrollable.
+        HorizontalScrollView chipsScroll = new HorizontalScrollView(ctx);
+        chipsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout allowed = new LinearLayout(ctx);
+        allowed.setOrientation(LinearLayout.HORIZONTAL);
+        chipsScroll.addView(allowed);
+        LinearLayout.LayoutParams chipsLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipsLp.topMargin = (int) (12 * d);
+        body.addView(chipsScroll, chipsLp);
+
+        // Main button: Go home (accent gradient)
+        Button home = new Button(ctx);
+        home.setText("Go home");
+        home.setAllCaps(false);
+        home.setTextColor(0xFFFFFFFF);
+        home.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        home.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable homeBg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            new int[]{st.accent1, st.accent2});
+        homeBg.setCornerRadius(100 * d);
+        home.setBackground(homeBg);
+        home.setStateListAnimator(null);
+        LinearLayout.LayoutParams homeLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (int) (52 * d));
+        homeLp.topMargin = (int) (18 * d);
+        body.addView(home, homeLp);
+
+        // Secondary button: Emergency unlock (caller sets text / hides it)
+        Button override = new Button(ctx);
+        override.setText("Emergency unlock");
+        override.setAllCaps(false);
+        override.setTextColor(0xB3FFFFFF);
+        override.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        GradientDrawable ovBg = new GradientDrawable();
+        ovBg.setColor(Color.TRANSPARENT);
+        ovBg.setStroke((int) Math.max(1, d), 0x40FFFFFF);
+        ovBg.setCornerRadius(100 * d);
+        override.setBackground(ovBg);
+        override.setStateListAnimator(null);
+        LinearLayout.LayoutParams ovLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (int) (44 * d));
+        ovLp.topMargin = (int) (10 * d);
+        body.addView(override, ovLp);
+
+        return new Handles(root, card, pill, title, message, countdown, countdownBox,
+            endTime, allowed, home, override);
+    }
+
+    private static TextView text(Context ctx, String s, float sp, int color, boolean bold) {
+        TextView t = new TextView(ctx);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private static LinearLayout statBox(Context ctx, float d, TextView value, String label) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (14 * d), (int) (10 * d), (int) (14 * d), (int) (10 * d));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x1AFFFFFF);
+        bg.setCornerRadius(16 * d);
+        box.setBackground(bg);
+        box.addView(value);
+        TextView l = text(ctx, label, 10, 0x99FFFFFF, true);
+        l.setLetterSpacing(0.14f);
+        box.addView(l);
+        return box;
+    }
+
+    /** Picture view: draws the scene once per size into a bitmap. */
+    private static final class SceneView extends View {
+        private final Style st;
+        private Bitmap cache;
+        SceneView(Context ctx, Style st) { super(ctx); this.st = st; }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            if (cache != null) { cache.recycle(); cache = null; }
+            if (w <= 0 || h <= 0) return;
+            try {
+                cache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                st.scene.draw(new Canvas(cache), w, h);
+            } catch (Throwable t) {
+                cache = null; // fall back to flat colour below
+            }
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            if (cache != null) c.drawBitmap(cache, 0, 0, null);
+            else c.drawColor(st.fallback);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            if (cache != null) { cache.recycle(); cache = null; }
+        }
+    }
+
+    // ==================================================================
+    // SHARED DRAWING TOOLKIT — used by both Scenes files.
+    // ==================================================================
+
+    /** Same colour, new alpha (0..255). */
+    static int alpha(int color, int a) {
+        return (Math.max(0, Math.min(255, a)) << 24) | (color & 0x00FFFFFF);
+    }
+
+    /** Small deterministic random generator, so every picture looks the same each time. */
+    static class Rng {
+        private long s;
+        Rng(long seed) { s = seed * 2654435761L + 1; }
+        float next() {
+            s = (s * 6364136223846793005L + 1442695040888963407L);
+            return ((s >>> 40) & 0xFFFFFF) / (float) 0x1000000;
+        }
+    }
+
+    /** Alias used by the newer scenes. Same behaviour as Rng. */
+    static final class Rnd extends Rng { Rnd(long seed) { super(seed); } }
+
+    /** Two rolling hill layers along the bottom of the picture. */
+    static void drawHills(Canvas c, int w, int h, int back, int front) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Path a = new Path();
+        a.moveTo(0, h * 0.80f);
+        a.cubicTo(w * 0.25f, h * 0.70f, w * 0.45f, h * 0.84f, w * 0.65f, h * 0.76f);
+        a.cubicTo(w * 0.80f, h * 0.70f, w * 0.92f, h * 0.76f, w, h * 0.74f);
+        a.lineTo(w, h); a.lineTo(0, h); a.close();
+        p.setColor(back);
+        c.drawPath(a, p);
+        Path b = new Path();
+        b.moveTo(0, h * 0.90f);
+        b.cubicTo(w * 0.30f, h * 0.82f, w * 0.60f, h * 0.94f, w, h * 0.86f);
+        b.lineTo(w, h); b.lineTo(0, h); b.close();
+        p.setColor(front);
+        c.drawPath(b, p);
+    }
+
+    /** A tiny cottage silhouette. (x, baseY) = bottom-left corner. */
+    static void drawCottage(Canvas c, float x, float baseY, float size, int color, boolean litWindow) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(color);
+        float bw = size * 1.1f, bh = size * 0.7f;
+        c.drawRect(x, baseY - bh, x + bw, baseY, p);
+        Path roof = new Path();
+        roof.moveTo(x - size * 0.12f, baseY - bh);
+        roof.lineTo(x + bw / 2f, baseY - bh - size * 0.55f);
+        roof.lineTo(x + bw + size * 0.12f, baseY - bh);
+        roof.close();
+        c.drawPath(roof, p);
+        c.drawRect(x + bw * 0.72f, baseY - bh - size * 0.5f, x + bw * 0.86f, baseY - bh - size * 0.15f, p);
+        if (litWindow) {
+            float wx = x + bw * 0.22f, wy = baseY - bh * 0.72f, ws = size * 0.26f;
+            p.setShader(new RadialGradient(wx + ws / 2, wy + ws / 2, ws * 2.4f,
+                alpha(0xFFFFC46B, 120), alpha(0xFFFFC46B, 0), Shader.TileMode.CLAMP));
+            c.drawCircle(wx + ws / 2, wy + ws / 2, ws * 2.4f, p);
+            p.setShader(null);
+            p.setColor(0xFFFFD27A);
+            c.drawRect(wx, wy, wx + ws, wy + ws, p);
+        }
+    }
+
+    /**
+     * Pen — draws in a fixed 360-unit-wide design space so every scene scales
+     * to any card width. H is the picture height in the same units.
+     * All x / y / size arguments below are design units, colours are ARGB.
+     */
+    static final class Pen {
+        final Canvas c;
+        final float sc;   // device pixels per design unit
+        final float H;    // height in design units
+        final float W = 360f;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Pen(Canvas c, int w, int h) {
+            this.c = c;
+            this.sc = w / 360f;
+            this.H = h / sc;
+        }
+
+        private Paint fill(int color) {
+            p.reset();
+            p.setAntiAlias(true);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(color);
+            return p;
+        }
+
+        /** Vertical gradient band across the full width, from y0 to y1. */
+        void vGrad(float y0, float y1, int[] colors, float[] pos) {
+            Paint q = fill(0xFFFFFFFF);
+            q.setShader(new LinearGradient(0, y0 * sc, 0, y1 * sc, colors, pos, Shader.TileMode.CLAMP));
+            c.drawRect(0, y0 * sc, W * sc, y1 * sc, q);
+            q.setShader(null);
+        }
+
+        /** n white stars between y0 and y1, radius minR..maxR. */
+        void stars(Rng r, int n, float y0, float y1, float minR, float maxR) {
+            for (int i = 0; i < n; i++) {
+                float x = r.next() * W, y = y0 + r.next() * (y1 - y0);
+                float rad = minR + r.next() * (maxR - minR);
+                circle(x, y, rad, alpha(0xFFFFFFFF, 90 + (int) (r.next() * 150)));
+            }
+        }
+
+        /** Soft round glow that fades to transparent. */
+        void glow(float x, float y, float rad, int color, int a) {
+            Paint q = fill(0xFFFFFFFF);
+            q.setShader(new RadialGradient(x * sc, y * sc, Math.max(1f, rad * sc),
+                alpha(color, a), alpha(color, 0), Shader.TileMode.CLAMP));
+            c.drawCircle(x * sc, y * sc, rad * sc, q);
+            q.setShader(null);
+        }
+
+        void circle(float x, float y, float rad, int color) {
+            c.drawCircle(x * sc, y * sc, rad * sc, fill(color));
+        }
+
+        /** Mountain ridge across the width; filled down to the bottom. */
+        void ridge(Rng r, float baseY, float amp, float rough, int color) {
+            Path path = new Path();
+            path.moveTo(0, H * sc);
+            float prevX = 0, prevY = baseY - amp * r.next();
+            path.lineTo(0, prevY * sc);
+            for (float x = 24; x <= W + 24; x += 24) {
+                float y = baseY - amp * (0.5f + (r.next() - 0.5f) * 2f * rough) - amp * 0.3f * r.next();
+                float mx = (prevX + x) / 2f, my = (prevY + y) / 2f;
+                path.quadTo(prevX * sc, prevY * sc, mx * sc, my * sc);
+                prevX = x; prevY = y;
+            }
+            path.lineTo(W * sc, H * sc);
+            path.close();
+            c.drawPath(path, fill(color));
+        }
+
+        /** Soft oval (mist, cloud, reflection). blur in design units, 0 = sharp. */
+        void blob(float cx, float cy, float rx, float ry, int color, int a, float blur) {
+            Paint q = fill(alpha(color, a));
+            if (blur > 0) q.setMaskFilter(new BlurMaskFilter(blur * sc, BlurMaskFilter.Blur.NORMAL));
+            c.drawOval(new RectF((cx - rx) * sc, (cy - ry) * sc, (cx + rx) * sc, (cy + ry) * sc), q);
+            q.setMaskFilter(null);
+        }
+
+        /** Thin wavy line across the width (water ripples). */
+        void waveLine(float y, int color, float stroke, float amp) {
+            Paint q = fill(color);
+            q.setStyle(Paint.Style.STROKE);
+            q.setStrokeWidth(Math.max(0.5f, stroke * sc * 0.6f));
+            q.setStrokeCap(Paint.Cap.ROUND);
+            Path path = new Path();
+            path.moveTo(0, y * sc);
+            for (float x = 0; x <= W; x += 6) {
+                path.lineTo(x * sc, (y + (float) Math.sin(x / 14f + y) * amp) * sc);
+            }
+            c.drawPath(path, q);
+        }
+
+        /** Pine tree: base at (x, baseY), total height, widest width. */
+        void pine(float x, float baseY, float height, float width, int color) {
+            Paint q = fill(color);
+            float trunkH = height * 0.12f;
+            c.drawRect((x - width * 0.06f) * sc, (baseY - trunkH) * sc, (x + width * 0.06f) * sc, baseY * sc, q);
+            float top = baseY - height, bottom = baseY - trunkH;
+            int tiers = 3;
+            for (int i = 0; i < tiers; i++) {
+                float tTop = top + (bottom - top) * (i * 0.28f);
+                float tBot = top + (bottom - top) * (0.45f + i * 0.275f);
+                float hw = width / 2f * (0.55f + i * 0.225f);
+                Path t = new Path();
+                t.moveTo(x * sc, tTop * sc);
+                t.lineTo((x + hw) * sc, tBot * sc);
+                t.lineTo((x - hw) * sc, tBot * sc);
+                t.close();
+                c.drawPath(t, q);
+            }
+        }
+
+        void rect(float l, float t, float r, float b, int color) {
+            c.drawRect(l * sc, t * sc, r * sc, b * sc, fill(color));
+        }
+
+        /** Filled polygon from x,y pairs. */
+        void poly(int color, float... xy) {
+            if (xy.length < 6) return;
+            Path path = new Path();
+            path.moveTo(xy[0] * sc, xy[1] * sc);
+            for (int i = 2; i + 1 < xy.length; i += 2) path.lineTo(xy[i] * sc, xy[i + 1] * sc);
+            path.close();
+            c.drawPath(path, fill(color));
+        }
+
+        void line(float x1, float y1, float x2, float y2, int color, float width) {
+            Paint q = fill(color);
+            q.setStyle(Paint.Style.STROKE);
+            q.setStrokeWidth(Math.max(0.5f, width * sc));
+            c.drawLine(x1 * sc, y1 * sc, x2 * sc, y2 * sc, q);
+        }
+
+        /** Light beam from (x, y) widening to the vertical span y1..y2 at toX, fading out. */
+        void beam(float x, float y, float toX, float y1, float y2, int color, int a, float blur) {
+            Paint q = fill(0xFFFFFFFF);
+            q.setShader(new LinearGradient(x * sc, 0, toX * sc, 0,
+                alpha(color, a), alpha(color, 0), Shader.TileMode.CLAMP));
+            if (blur > 0) q.setMaskFilter(new BlurMaskFilter(blur * sc, BlurMaskFilter.Blur.NORMAL));
+            Path path = new Path();
+            path.moveTo(x * sc, y * sc);
+            path.lineTo(toX * sc, y1 * sc);
+            path.lineTo(toX * sc, y2 * sc);
+            path.close();
+            c.drawPath(path, q);
+            q.setShader(null);
+            q.setMaskFilter(null);
         }
     }
 }

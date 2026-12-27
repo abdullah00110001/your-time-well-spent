@@ -18,6 +18,7 @@ export interface PureShieldConfig {
   debugOverlay:           boolean; // green bounding box debug mode
   enabled:                boolean;
   pauseOnBatteryBelow20:  boolean;
+  fullScreenBlur:         boolean;
 }
 
 export interface InstalledApp {
@@ -95,6 +96,8 @@ export interface PureShieldPluginInterface {
 
   getAdaptiveStatus():           Promise<AdaptiveStatus>;
   getModelStatus():              Promise<ModelStatus>;
+  isIgnoringBatteryOptimizations(): Promise<{ ignoring: boolean }>;
+  requestIgnoreBatteryOptimizations(): Promise<void>;
   getLiveStats():                Promise<LiveStats>;
   getDeviceInfo():                Promise<DeviceInfo>;
   switchModelTier(data: { tier: string }): Promise<void>;

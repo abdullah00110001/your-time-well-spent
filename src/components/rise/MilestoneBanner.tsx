@@ -47,9 +47,9 @@ export function MilestoneBanner({ globalCount }: Props) {
       <span className="text-2xl">🎉</span>
       <div className="flex-1">
         <p className="text-sm font-semibold text-white">
-          আজ Rise এ {milestone.toLocaleString()} জন উঠেছে!
+          {milestone.toLocaleString()} people rose with Rise today!
         </p>
-        <p className="text-xs text-white/50 mt-0.5">তুমিও এর একজন 🌅</p>
+        <p className="text-xs text-white/50 mt-0.5">You are one of them 🌅</p>
       </div>
       <button
         onClick={() => setVisible(false)}

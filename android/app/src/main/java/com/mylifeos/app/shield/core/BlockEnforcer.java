@@ -1,5 +1,8 @@
 package com.mylifeos.app.shield.core;
 
+import com.mylifeos.app.shield.sealed.SealManager;
+
+
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -9,8 +12,6 @@ import android.content.Intent;
 import android.os.SystemClock;
 import android.util.Log;
 
-import com.mylifeos.app.nighttorise.NightToRiseBlockActivity;
-import com.mylifeos.app.nighttorise.NightToRiseManager;
 import com.mylifeos.app.shield.ShieldBlockActivity;
 import com.mylifeos.app.shield.ShieldPreferences;
 
@@ -160,7 +161,7 @@ public final class BlockEnforcer {
         // Java namespace is com.mylifeos.app, but the installed application id
         // is com.mylifeosv2.app, so hardcoded prefixes are unsafe here.
         if (pkg.equals(ctx.getApplicationContext().getPackageName())) return true;
-        if (pkg.contains("ShieldBlock") || pkg.contains("NightToRise")) return true;
+        if (pkg.contains("ShieldBlock") || pkg.contains("NightToRise") || pkg.contains("SealBlock")) return true;
         if (pkg.equals("android")) return true;
         // SAFETY-CRITICAL (OPPO/ColorOS reboot): covering the launcher, the
         // status bar, Settings or the keyboard makes the block screen re-present
@@ -196,49 +197,7 @@ public final class BlockEnforcer {
         // nothing (Shield or Sleep to Rise) may cover the screen or go Home.
         if (GlobalActionGovernor.isBackingOff()) return Result.NONE;
 
-        // ---------- 1. Sleep to Rise (allowlist model) ----------
-        try {
-            NightToRiseManager n2r = NightToRiseManager.get(ctx);
-            NightToRiseManager.Decision d = n2r.decide(System.currentTimeMillis(), pkg);
-            if (d.shouldBlock) {
-                if (allowScreen(pkg)) {
-                    n2r.prefs().recordBlockedAttempt(
-                        pkg,
-                        d.phase == NightToRiseManager.Phase.RISE_LOCK ? "rise" : "sleep");
-                    Intent i = new Intent(ctx, NightToRiseBlockActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-                    i.putExtra(NightToRiseBlockActivity.EXTRA_MESSAGE, d.message);
-                    i.putExtra(NightToRiseBlockActivity.EXTRA_END_MS, d.endTimeMs);
-                    i.putExtra(NightToRiseBlockActivity.EXTRA_STRICT, n2r.prefs().strictMode());
-                    i.putExtra(NightToRiseBlockActivity.EXTRA_PACKAGE, pkg);
-                    // FIX: this was missing — the block screen always fell back
-                    // to Sleep styling without it, even during Rise Guard.
-                    i.putExtra(NightToRiseBlockActivity.EXTRA_PHASE, d.phase.name());
-                    boolean shown = launchBlockScreen(ctx, i, "Sleep to Rise",
-                        d.phase == NightToRiseManager.Phase.RISE_LOCK
-                            ? "Rise with intention\n" + d.message
-                            : "Rest now\n" + d.message,
-                        true, d.phase == NightToRiseManager.Phase.RISE_LOCK, leaveApp);
-                    if (!shown) leave(leaveApp);
-                } else if (!isBlockScreenForeground()) {
-                    leave(leaveApp);
-                }
-                return new Result(true, true);
-            }
-            // Lock window is over — drop any pending strict-unlock request.
-            if (n2r.prefs().strictUnlockRequestedAt() > 0
-                && d.phase != NightToRiseManager.Phase.SLEEP_LOCK
-                && d.phase != NightToRiseManager.Phase.RISE_LOCK) {
-                n2r.prefs().clearStrictUnlockRequest();
-            }
-        } catch (Throwable t) {
-            com.mylifeos.app.LifeLog.w2(TAG, "Sleep to Rise check failed", t);
-        }
-
-        // ---------- 1b. Sleep to Rise schedule lock (via Shield list) ----------
+        // ---------- 1. Sleep to Rise schedule lock (via Shield list) ----------
         // An active guard owns the block screen for all apps in its lock set,
         // including apps also on the user's Shield list. After the window,
         // those apps use Shield's screen again.
@@ -256,10 +215,10 @@ public final class BlockEnforcer {
                     i.putExtra(com.mylifeos.app.shield.NightToRiseLockScreen.EXTRA_PACKAGE, pkg);
                     i.putExtra(com.mylifeos.app.shield.NightToRiseLockScreen.EXTRA_MESSAGE, ShieldLockScheduler.message(ctx, kind));
                     // launchBlockScreen reads the package from this extra for logging.
-                    i.putExtra(NightToRiseBlockActivity.EXTRA_PACKAGE, pkg);
+                    i.putExtra(com.mylifeos.app.shield.NightToRiseLockScreen.EXTRA_PACKAGE, pkg);
                     boolean rise = "rise".equals(kind);
                     boolean shown = presentScheduledNightCard(ctx, i, kind, leaveApp);
-                    if (!shown) leave(leaveApp);
+                    leave(leaveApp);
                 } else if (!isBlockScreenForeground()) {
                     leave(leaveApp);
                 }
@@ -292,6 +251,50 @@ public final class BlockEnforcer {
             }
         } catch (Throwable t) {
             com.mylifeos.app.LifeLog.w2(TAG, "Shield blocklist check failed", t);
+        }
+
+        
+        // ---------- 3. Sealed Hours lock (all non-allowed apps blocked) ----------
+        try {
+            SealManager sealManager = SealManager.getInstance(ctx);
+            if (sealManager.getPrefs().isSealed() && !sealManager.isAppAllowed(pkg)) {
+                leave(leaveApp);
+                if (allowScreen(pkg)) {
+                    Intent sealIntent = new Intent(ctx, com.mylifeos.app.shield.sealed.SealBlockActivity.class);
+                    sealIntent.putExtra("BLOCKED_PACKAGE", pkg);
+                    sealIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+
+                    boolean launched = false;
+                    if (com.mylifeos.app.shield.ShieldAccessibilityService.launchBlockActivity(sealIntent)) {
+                        launched = true;
+                    } else if (canStartActivityFromBackground(ctx)) {
+                        try {
+                            ctx.startActivity(sealIntent);
+                            launched = true;
+                        } catch (Throwable t) {
+                            com.mylifeos.app.LifeLog.w2(TAG, "SealBlockActivity direct launch failed", t);
+                        }
+                    }
+
+                    // Fallback: If full-screen activity is blocked by OS, use Shield's overlay presentation card
+                    if (!launched) {
+                        Intent fallbackIntent = new Intent(ctx, ShieldBlockActivity.class);
+                        fallbackIntent.putExtra("BLOCKED_PACKAGE", pkg);
+                        fallbackIntent.putExtra("IS_ADULT_BLOCK", false);
+                        fallbackIntent.putExtra("CUSTOM_MESSAGE", "Sealed Hours is active. Sanctuary is locked.");
+                        presentShield(ctx, fallbackIntent, leaveApp);
+                    }
+                } else if (!isBlockScreenForeground()) {
+                    leave(leaveApp);
+                }
+                return new Result(true, false);
+            }
+        } catch (Throwable t) {
+            com.mylifeos.app.LifeLog.w2(TAG, "Sealed Hours enforcement failed", t);
         }
 
         return Result.NONE;
@@ -329,7 +332,8 @@ public final class BlockEnforcer {
     private static boolean isBlockScreenForeground() {
         String foreground = lastForegroundPackage();
         return foreground != null
-            && (foreground.contains("ShieldBlock") || foreground.contains("NightToRise"));
+            && (foreground.contains("ShieldBlock") || foreground.contains("NightToRise") || foreground.contains("SealBlock"))
+            || BlockingOverlay.isNightCardShowing();
     }
 
     /**
@@ -341,8 +345,13 @@ public final class BlockEnforcer {
      * Sleep to Rise keeps using launchBlockScreen() below, unchanged.
      */
     public static boolean presentShield(Context ctx, Intent blockIntent, Runnable leaveApp) {
-        if (!presentationBreakerAllows()) { leave(leaveApp); return false; }
-        if (!GlobalActionGovernor.allow(ctx, "present")) return false;
+        if (BlockingOverlay.isNightCardShowing()) return true; // already on screen
+        if (!presentationBreakerAllows()) {
+            com.mylifeos.app.LifeLog.w(TAG, "Sleep to Rise card skipped: presentation breaker open");
+            leave(leaveApp); return false;
+        }
+        // The card itself is not a global action, so the action governor must
+        // not veto it (it used to, silently, so only HOME happened).
         lastBlockAt = System.currentTimeMillis();
         lastBlockedPkg = blockIntent.getStringExtra("BLOCKED_PACKAGE");
 
@@ -438,7 +447,7 @@ public final class BlockEnforcer {
         if (!presentationBreakerAllows()) { leave(leaveApp); return false; }
         if (!GlobalActionGovernor.allow(ctx, "present")) return false;
         lastBlockAt = System.currentTimeMillis();
-        lastBlockedPkg = i.getStringExtra(NightToRiseBlockActivity.EXTRA_PACKAGE);
+        lastBlockedPkg = i.getStringExtra(com.mylifeos.app.shield.NightToRiseLockScreen.EXTRA_PACKAGE);
         com.mylifeos.app.LifeLog.i("Block", (sleepToRise ? "Sleep to Rise" : "Shield") + " block screen for " + lastBlockedPkg + " — " + title);
 
         // Prefer the bound accessibility service itself. Starting from the
@@ -509,6 +518,7 @@ public final class BlockEnforcer {
             return true;
         }
         // Only the fallback Activity is launched; no second full-screen surface.
+        com.mylifeos.app.LifeLog.w(TAG, "Sleep to Rise overlay unavailable (accessibility/overlay permission?) — trying screen");
         if (com.mylifeos.app.shield.ShieldAccessibilityService.launchBlockActivity(intent)) return true;
         if (canStartActivityFromBackground(ctx)) {
             try { ctx.startActivity(intent); return true; }

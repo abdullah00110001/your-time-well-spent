@@ -143,7 +143,7 @@ export function PureShieldMainSettings({ onBack }: PureShieldMainSettingsProps) 
     toast.info('Paused for 5 minutes', { description: 'PureShield will auto-resume.' });
     setTimeout(async () => {
       try {
-        await start();
+        await beginStart();
         toast.success('PureShield resumed');
       } catch {/* ignore */}
     }, 5 * 60 * 1000);
@@ -385,6 +385,12 @@ export function PureShieldMainSettings({ onBack }: PureShieldMainSettingsProps) 
                     description="Save power on low battery"
                     checked={config.pauseOnBatteryBelow20}
                     onChange={(v) => updateConfig({ pauseOnBatteryBelow20: v })}
+                  />
+                  <ToggleRow
+                    label="Full-Screen Blur Mode"
+                    description="Blurs the entire screen if more than 10 faces are detected"
+                    checked={config.fullScreenBlur || false}
+                    onChange={(v) => updateConfig({ fullScreenBlur: v })}
                   />
                   <ToggleRow
                     label="Pause on low memory"

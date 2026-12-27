@@ -168,7 +168,7 @@ public final class ShieldBlockCard {
                 s.kind = Kind.CONTENT;
                 String style = safeString(sp.getAdultBlockScreenStyle(), "focus");
                 String custom = safeString(sp.getAdultBlockCustomMessage(), "");
-                applyAdultStyle(s, style);
+                ShieldAdultBlockCard.applyAdultSpec(app, s, sp, escMs);
                 if ("custom".equals(style) && !custom.isEmpty()) s.sub = custom;
                 s.chipIcon = ICON_SHIELD;
                 s.chipText = "Content filter";
@@ -192,11 +192,19 @@ public final class ShieldBlockCard {
                 }
             } else {
                 s.kind = Kind.APP;
-                s.title = "Stay focused";
-                s.sub = !customText.isEmpty() ? customText
-                    : s.appName + " is blocked right now.\nYou're doing great.";
-                s.chipIcon = ICON_SHIELD;
-                s.chipText = "Blocked by Shield";
+                boolean isN2R = "scheduled_lock".equals(kindExtra) || "n2r".equals(kindExtra);
+                if (isN2R) {
+                    s.title = "Sleep to Rise";
+                    s.sub = s.appName + " is locked for bedtime.\nRest well until morning.";
+                    s.chipIcon = ICON_CLOCK;
+                    s.chipText = "Sleep to Rise";
+                } else {
+                    s.title = "Stay focused";
+                    s.sub = !customText.isEmpty() ? customText
+                        : s.appName + " is blocked right now.\nYou're doing great.";
+                    s.chipIcon = ICON_SHIELD;
+                    s.chipText = "Blocked by Shield";
+                }
             }
 
             if (s.kind == Kind.APP || s.kind == Kind.LIMIT) {

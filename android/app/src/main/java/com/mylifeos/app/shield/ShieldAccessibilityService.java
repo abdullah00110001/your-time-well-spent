@@ -278,7 +278,7 @@ public class ShieldAccessibilityService extends AccessibilityService {
         "com.android.chrome", "com.chrome.beta", "com.chrome.dev",
         "org.mozilla.firefox", "com.brave.browser", "com.opera.browser",
         "com.microsoft.emmx", "com.sec.android.app.sbrowser",
-        "com.duckduckgo.mobile.android"
+        "com.duckduckgo.mobile.android", "com.kiwibrowser.browser", "com.vivaldi.browser", "com.opera.touch", "com.opera.mini.native"
     };
 
     // Apps (beyond browsers) whose in-app content/typing should be scanned for adult content.
@@ -341,8 +341,7 @@ public class ShieldAccessibilityService extends AccessibilityService {
         // waiting out the throttle window in sync().
         try { com.mylifeos.app.shield.core.ForegroundGuardService.forceSync(this); }
         catch (Throwable t) { com.mylifeos.app.LifeLog.w2(TAG, "guard sync", t); }
-        try { com.mylifeos.app.nighttorise.NightToRiseManager.invalidateSafetyCache(); }
-        catch (Throwable ignored) {}
+        
         Log.d(TAG, "🛡️ Shield Connected — keywords: " + adultKeywordsSet.size()
             + ", sites: " + adultSitesList.size()
             + ", browsers: " + getAllBrowserPackages().size());
@@ -1052,6 +1051,8 @@ public class ShieldAccessibilityService extends AccessibilityService {
             pkg + ":id/addressbarEdit",
             pkg + ":id/url_bar_title",
             pkg + ":id/search_box_text",
+            pkg + ":id/omnibox_text_field",
+            pkg + ":id/toolbar_edit_text",
         };
         for (String viewId : urlBarIds) {
             try {

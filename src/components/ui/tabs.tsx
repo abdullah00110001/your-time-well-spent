@@ -1,6 +1,5 @@
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
-
 import { cn } from "@/lib/utils";
 
 const Tabs = TabsPrimitive.Root;
@@ -12,7 +11,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      "inline-flex h-11 w-full items-center justify-center gap-0 rounded-xl bg-muted p-1 text-muted-foreground",
+      "inline-flex h-10 w-full items-center justify-center rounded-xl bg-muted/60 p-1 text-muted-foreground overflow-hidden box-border border border-border/40",
       className,
     )}
     {...props}
@@ -27,10 +26,10 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "inline-flex h-9 flex-1 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold ring-offset-background transition-all",
-      "data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm",
+      "inline-flex h-full flex-1 items-center justify-center whitespace-nowrap rounded-lg px-3 py-1 text-xs font-semibold ring-offset-background transition-all box-border",
+      "data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs",
       "data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground/80",
-      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+      "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
       "disabled:pointer-events-none disabled:opacity-50",
       className,
     )}

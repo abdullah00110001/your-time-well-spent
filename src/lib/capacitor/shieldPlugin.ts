@@ -9,6 +9,23 @@ export interface InstalledApp {
 }
 
 export interface ShieldPluginInterface {
+  // 🛡️ Sealed Hours Native Control
+  startSeal(options: {
+    durationMinutes: number;
+    allowedApps: string[];
+    strength?: string;
+  }): Promise<{ success: boolean; isSealed: boolean }>;
+  stopSeal(options: { completed?: boolean }): Promise<{ success: boolean; isSealed: boolean }>;
+  getSealStatus(): Promise<{
+    isSealed: boolean;
+    startTimeMs: number;
+    endTimeMs: number;
+    remainingMs: number;
+    passesRemaining: number;
+    streakDays: number;
+    totalHoursSaved: number;
+  }>;
+
   // ১. বেসিক কন্ট্রোল
   enable(): Promise<void>;
   disable(): Promise<void>;
@@ -68,6 +85,8 @@ export interface ShieldPluginInterface {
   requestBattery(): Promise<void>;
   // ✅ NEW: Device Admin request
   requestDeviceAdmin(): Promise<void>;
+  /** True while Device Admin is active (used to confirm Prevent Uninstall). */
+  isDeviceAdminActive(): Promise<{ active: boolean }>;
 
   // 🛡️ অ্যাডভান্সড প্রোটেকশন
   toggleAdultFilter(options: { enable: boolean }): Promise<void>;
@@ -181,4 +200,5 @@ export interface DayBoundary {
 
 
 const Shield = registerPlugin<ShieldPluginInterface>('Shield');
+export { Shield as ShieldPlugin };
 export default Shield;

@@ -41,6 +41,10 @@ import java.util.Set;
  */
 public class NightToRiseBlockActivity extends Activity {
 
+    /** Auto-dismiss block screen after 8 seconds and return cleanly to Home. */
+    private static final long AUTO_DISMISS_MS = 8000L;
+    private CountDownTimer autoDismissTimer;
+
     public static final String EXTRA_MESSAGE = "message";
     public static final String EXTRA_END_MS  = "endMs";
     public static final String EXTRA_STRICT  = "strict";
@@ -239,6 +243,28 @@ public class NightToRiseBlockActivity extends Activity {
         }.start();
 
         ui.home.setOnClickListener(v -> goHome());
+
+        // 8-second auto dismiss timer: automatically kicks user back to Home screen cleanly
+        if (autoDismissTimer != null) {
+            autoDismissTimer.cancel();
+            autoDismissTimer = null;
+        }
+        autoDismissTimer = new CountDownTimer(AUTO_DISMISS_MS, 1000) {
+            @Override
+            public void onTick(long millisUntilFinished) {
+                long sec = Math.max(1, (millisUntilFinished + 500) / 1000);
+                if (ui != null && ui.home != null) {
+                    ui.home.setText("Home (" + sec + "s)");
+                }
+            }
+
+            @Override
+            public void onFinish() {
+                if (!isFinishing() && !isDestroyed()) {
+                    goHome();
+                }
+            }
+        }.start();
     }
 
     /** Builds frosted-glass pill chips (3 per row) for the allowed-apps list. */

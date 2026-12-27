@@ -75,8 +75,7 @@ public final class GlobalActionGovernor {
             if (System.currentTimeMillis() - lastTrip < SAFE_MODE_LOOKBACK_MS) {
                 Log.w(TAG, "Flood detected right before restart — Sleep to Rise safe mode");
                 com.mylifeos.app.LifeLog.w("Governor", "Flood detected right before restart — Sleep to Rise auto-disabled (safe mode)");
-                new com.mylifeos.app.nighttorise.NightToRisePreferences(ctx).emergencyDisable();
-                prefs(ctx).edit().putBoolean(K_SAFE_MODE, true).remove(K_LAST_TRIP).apply();
+                                prefs(ctx).edit().putBoolean(K_SAFE_MODE, true).remove(K_LAST_TRIP).apply();
             }
         } catch (Throwable t) {
             Log.w(TAG, "startupCheck failed", t);

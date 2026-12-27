@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Pause, Eye, Square, Lock, Brain, ShieldCheck, Activity } from 'lucide-react';
+import { Pause, Eye, Square, Lock, Brain, ShieldCheck, Activity, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { MasterToggle } from './MasterToggle';
+import { PureShieldPlugin } from '@/lib/capacitor/pureShieldPlugin';
 import type { PureShieldMetrics } from './types';
 import type { LiveStats } from '@/lib/capacitor/pureShieldPlugin';
 
@@ -32,10 +33,33 @@ export function DashboardTab({
   loading,
 }: DashboardTabProps) {
   const fps = useFps(running && showFps, liveStats?.lastInferenceMs ?? metrics?.lastInferenceMs ?? 0);
+  const [ignoringBattery, setIgnoringBattery] = useState(true);
+
+  useEffect(() => {
+    PureShieldPlugin.isIgnoringBatteryOptimizations()
+      .then(res => setIgnoringBattery(res.ignoring))
+      .catch(() => {});
+  }, []);
 
   return (
     <div className="space-y-5 mt-5">
       <MasterToggle enabled={running} onToggle={onToggle} loading={loading} />
+      
+      {!ignoringBattery && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 flex items-start gap-3">
+          <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
+          <div className="flex-1 text-xs">
+            <p className="font-semibold text-amber-500 mb-1">PureShield may stop randomly</p>
+            <p className="text-muted-foreground">Your phone's battery saver is killing the service. Tap below to fix.</p>
+            <Button variant="outline" size="sm" className="mt-2 h-7 text-[11px]" onClick={() => {
+               PureShieldPlugin.requestIgnoreBatteryOptimizations();
+               setTimeout(() => window.location.reload(), 2000);
+            }}>
+              Fix Battery Saver
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Quick actions */}
       <div className="grid grid-cols-3 gap-2.5">

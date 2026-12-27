@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { isNative } from '@/lib/capacitor/platform';
 import { UnifiedGroupDetail } from '@/components/groups/UnifiedGroupDetail';
+import { useWakeSignal } from '@/hooks/useWakeSignal';
 import { useRiseGroupLiveData } from '@/hooks/useRiseGroupLiveData';
 import { useGroupDetail } from '@/hooks/useLifeosGroups';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -22,19 +23,17 @@ export default function RiseGroupDetail({ groupId, groupName, onExit }: RiseGrou
   const [, setBackFlash] = useState(false);
   const { data: group } = useGroupDetail(groupId);
   const { members, isLoading } = useRiseGroupLiveData(groupId);
+  const { sendWakeSignal } = useWakeSignal();
 
-  // Android hardware-back flash (no-op nav, just visual feedback).
   useEffect(() => {
     if (!isNative) return;
     let off: (() => void) | undefined;
-    let t: ReturnType<typeof setTimeout> | undefined;
     CapacitorApp.addListener('backButton', () => {
-      setBackFlash(true);
-      if (t) clearTimeout(t);
-      t = setTimeout(() => setBackFlash(false), 600);
+      if (onExit) onExit();
+      else window.history.back();
     }).then((h) => { off = () => h.remove(); });
-    return () => { if (t) clearTimeout(t); off?.(); };
-  }, []);
+    return () => { off?.(); };
+  }, [onExit]);
 
   if (isLoading && members.length === 0) {
     return (
@@ -54,6 +53,9 @@ export default function RiseGroupDetail({ groupId, groupName, onExit }: RiseGrou
       goalLabel="6h wake goal"
       inviteCode={group?.invite_code}
       onBack={onExit}
+      onSendWakeUp={(m) => {
+        sendWakeSignal(m.user_id, groupId, 'gentle');
+      }}
     />
   );
 }

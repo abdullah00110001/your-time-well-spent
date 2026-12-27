@@ -15,8 +15,7 @@ function formatCountdown(diffMs: number): string {
   return `${minutes}m`;
 }
 import { createPortal } from 'react-dom';
-import Picker from 'react-mobile-picker';
-import { Sheet, SheetContent } from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,6 +27,7 @@ import {
   X,
   Camera,
   Calculator,
+  Dumbbell,
   QrCode,
   Smartphone,
   Volume2,
@@ -42,7 +42,8 @@ import {
   Bell,
   Clock,
   Type,
-} from 'lucide-react';
+  Footprints,
+ } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import {
@@ -54,6 +55,10 @@ import {
 import { canScheduleExactAlarms, openExactAlarmSettings } from '@/lib/capacitor/riseAlarmBridge';
 import { readLocalAlarms, writeLocalAlarms } from '@/lib/rise/localAlarms';
 import { MissionConfigRouter } from '@/components/rise/missions/MissionConfigPages';
+import { AnalogClockPicker } from '@/components/shield/sealed/AnalogClockPicker';
+import { RingtoneSheet } from './editor/RingtoneSheet';
+import { compressImage, compressDataUrl } from './editor/wallpaperUtils';
+import { saveEditorDraft, readEditorDraft, clearEditorDraft } from './editor/editorDraft';
 export type MissionDifficulty = 'easy' | 'medium' | 'hard';
 
 export interface MissionConfig {
@@ -61,7 +66,8 @@ export interface MissionConfig {
   count: number;
   targetBarcode?: string;   // QR/Barcode — scan করে register করা barcode
   photoLocation?: string;   // Photo — location label
-  photoDataUrl?: string;    // Photo — reference photo (base64)
+  photoDataUrl?: string;    // Photo — first reference photo (base64, backward compat)
+  photos?: string[];        // Photo — all registered reference photos (base64)
   typingPhrase?: string;    // Typing — phrase to type
 }
 
@@ -130,52 +136,14 @@ const MISSIONS = [
   { id: 'qr',     name: 'QR/Bar', icon: QrCode },
   { id: 'photo',  name: 'Photo',  icon: Camera },
   { id: 'typing', name: 'Typing', icon: Type },
+  { id: 'steps',  name: 'Steps',  icon: Footprints },
+  { id: 'squats', name: 'Squats', icon: Dumbbell },
   { id: 'none',   name: 'None',   icon: X },
 ];
 
 const DAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
-// ✅ Fix 2: Image compression helpers
-async function compressImage(file: File, maxWidth = 800, quality = 0.7): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, maxWidth / img.width);
-        const canvas = document.createElement('canvas');
-        canvas.width  = Math.round(img.width  * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) { reject(new Error('canvas context failed')); return; }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.onerror = reject;
-      img.src = e.target?.result as string;
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
-async function compressDataUrl(dataUrl: string, maxWidth = 800, quality = 0.7): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxWidth / img.width);
-      const canvas = document.createElement('canvas');
-      canvas.width  = Math.round(img.width  * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) { reject(new Error('canvas context failed')); return; }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', quality));
-    };
-    img.onerror = reject;
-    img.src = dataUrl;
-  });
-}
+// Helpers imported from ./editor/wallpaperUtils
 
 export function RiseAlarmEditor({
   open,
@@ -188,6 +156,7 @@ export function RiseAlarmEditor({
   const [permissionsOk, setPermissionsOk]   = useState(false);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [showRingtonePicker, setShowRingtonePicker] = useState(false);
+  const [pendingMission, setPendingMission] = useState<string | null>(null);
   const [missionConfigOpen, setMissionConfigOpen]   = useState(false);
   const [isSaving, setIsSaving]             = useState(false);
   const [, forceTick] = useState(0);
@@ -205,17 +174,12 @@ export function RiseAlarmEditor({
     if (open) {
       let restored: Partial<AlarmData> | null = null;
       try {
-        const raw = sessionStorage.getItem('rise_alarm_editor_draft');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && (!initialData?.id || parsed.id === initialData.id)) {
-            restored = parsed;
-          }
+        const draft = readEditorDraft();
+        if (draft?.alarm && (!initialData?.id || draft.alarm.id === initialData.id)) {
+          restored = draft.alarm;
         }
       } catch {}
       const merged: AlarmData = { ...DEFAULT_ALARM, ...initialData, ...(restored ?? {}) };
-      // ✅ Fix 3: global per-type config কে fallback হিসেবে রাখো,
-      // alarm এর নিজের config থাকলে সেটাই use করো
       if (!merged.mission_config) {
         try {
           const cfgRaw = localStorage.getItem(`rise_mission_cfg_${merged.verification_type}`);
@@ -223,38 +187,45 @@ export function RiseAlarmEditor({
         } catch {}
       }
       setAlarm(merged);
+
+      // Restore sub-screen if returning from QR scanner or camera
+      try {
+        const sub = localStorage.getItem("rise_editor_subscreen");
+        if (sub) {
+          const parsedSub = JSON.parse(sub);
+          if (parsedSub?.missionConfigOpen) {
+            setMissionConfigOpen(true);
+            if (parsedSub.pendingMission) setPendingMission(parsedSub.pendingMission);
+          }
+        }
+      } catch {}
+
       checkAllAlarmPermissions().then((perms) =>
-        setPermissionsOk(perms.notifications && perms.exactAlarm),
+        setPermissionsOk(perms.notifications && perms.exactAlarm)
       );
     }
-  }, [open, initialData]);
+  }, [open, initialData?.id]);
 
   useEffect(() => {
-    if (!open) return;
-    let sub: any;
-    let mounted = true;
-    (async () => {
-      try {
-        const { App } = await import('@capacitor/app');
-        sub = await App.addListener('appStateChange', ({ isActive }) => {
-          if (!mounted) return;
-          if (!isActive) {
-            try { sessionStorage.setItem('rise_alarm_editor_draft', JSON.stringify(alarm)); } catch {}
-          }
-        });
-      } catch {}
-    })();
-    return () => {
-      mounted = false;
-      try { sub?.remove?.(); } catch {}
-    };
+    if (open) {
+      saveEditorDraft(alarm);
+    }
   }, [open, alarm]);
+
+  useEffect(() => {
+    if (open && missionConfigOpen) {
+      try {
+        localStorage.setItem("rise_editor_subscreen", JSON.stringify({ missionConfigOpen: true, pendingMission }));
+      } catch {}
+    } else {
+      try { localStorage.removeItem("rise_editor_subscreen"); } catch {}
+    }
+  }, [open, missionConfigOpen, pendingMission]);
 
   useEffect(() => {
     if (!open) {
       setShowTimePicker(false);
       setMissionConfigOpen(false);
-      try { sessionStorage.removeItem('rise_alarm_editor_draft'); } catch {}
     }
   }, [open]);
 
@@ -363,6 +334,7 @@ export function RiseAlarmEditor({
   };
 
   const pickWallpaper = async () => {
+    saveEditorDraft(alarm);
     if (wallpaperBusyRef.current) return; // guard against duplicate taps
     wallpaperBusyRef.current = true;
     try {
@@ -489,6 +461,7 @@ export function RiseAlarmEditor({
     }
 
     writeLocalAlarms(localAlarms);
+    try { clearEditorDraft(); localStorage.removeItem("rise_editor_subscreen"); } catch {}
     window.dispatchEvent(new Event('localAlarmsUpdated'));
 
     toast.success(isEditing ? 'Alarm updated ✓' : 'Alarm set ✓');
@@ -504,31 +477,33 @@ export function RiseAlarmEditor({
 
   return (
     <>
-      <Sheet open={open} onOpenChange={onClose}>
+      <Sheet open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
         <SheetContent
           side="bottom"
-          className="h-[100dvh] max-h-[100dvh] w-full p-0 border-0 rounded-none flex flex-col bg-background text-foreground sm:max-w-md sm:mx-auto sm:rounded-t-3xl sm:h-[95vh] sm:max-h-[95vh]"
+          data-rise-editor-host
+          onEscapeKeyDown={(e) => { if (missionConfigOpen || showTimePicker || showRingtonePicker) { e.preventDefault(); setMissionConfigOpen(false); setShowTimePicker(false); setShowRingtonePicker(false); } }}
+          className="h-[100dvh] max-h-[100dvh] w-full p-0 border-0 rounded-none flex flex-col gap-0 [&>button]:hidden data-[state=open]:animate-none transform-none bg-background text-foreground sm:max-w-md sm:mx-auto sm:rounded-t-3xl sm:h-[95vh] sm:max-h-[95vh]"
         >
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0 pt-[max(env(safe-area-inset-top),0.75rem)] bg-background/95 backdrop-blur-sm sticky top-0 z-10">
             <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full h-10 w-10">
               <X className="h-5 w-5" />
             </Button>
-            <h2 className="text-base font-bold">{isEditing ? 'Edit Alarm' : 'New Alarm'}</h2>
+            <SheetTitle className="text-base font-bold">{isEditing ? 'Edit Alarm' : 'New Alarm'}</SheetTitle>
             <div className="w-10" />
           </div>
 
-          <ScrollArea className="flex-1 min-h-0">
-            <div className="px-4 py-4 space-y-4 w-full pb-32">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+            <div className="px-4 py-4 space-y-4 w-full pb-6">
 
               {/* Time display */}
               <div className="text-center py-3">
-                <button
+                <Button variant="ghost" aria-label="Choose alarm time"
                   onClick={() => setShowTimePicker(true)}
-                  className="text-5xl font-black tracking-tight tabular-nums text-foreground hover:text-primary transition-colors active:scale-95"
+                  className="h-auto px-2 text-5xl font-black tabular-nums text-foreground hover:text-primary transition-colors active:scale-95"
                 >
                   {formatDisplayTime()}
-                </button>
+                </Button>
                 <p className="text-sm text-primary font-medium mt-1">{getTimeUntil()}</p>
               </div>
 
@@ -568,7 +543,7 @@ export function RiseAlarmEditor({
                     {MISSIONS.find((m) => m.id === alarm.verification_type)?.name}
                   </span>
                 </div>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-4 gap-2">
                   {MISSIONS.map((m) => {
                     const Icon     = m.icon;
                     const selected = alarm.verification_type === m.id;
@@ -576,18 +551,12 @@ export function RiseAlarmEditor({
                       <button
                         key={m.id}
                         onClick={() => {
-                          // ✅ alarm এর নিজস্ব config আছে কিনা দেখো, না থাকলে global fallback
-                          let cfg: MissionConfig = DEFAULT_MISSION_CONFIG;
-                          try {
-                            const raw = localStorage.getItem(`rise_mission_cfg_${m.id}`);
-                            if (raw) cfg = JSON.parse(raw);
-                          } catch {}
-                          setAlarm((p) => ({
-                            ...p,
-                            verification_type: m.id,
-                            mission_config: m.id === 'none' ? p.mission_config : cfg,
-                          }));
-                          if (m.id !== 'none') setMissionConfigOpen(true);
+                          if (m.id === 'none') {
+                            setAlarm((p) => ({ ...p, verification_type: 'none' }));
+                          } else {
+                            setPendingMission(m.id);
+                            setMissionConfigOpen(true);
+                          }
                         }}
                         className={cn(
                           'flex flex-col items-center gap-1 py-2.5 px-1 rounded-lg transition-all border',
@@ -600,30 +569,6 @@ export function RiseAlarmEditor({
                     );
                   })}
                 </div>
-                {alarm.verification_type !== 'none' && (
-                  <button
-                    type="button"
-                    onClick={() => setMissionConfigOpen(true)}
-                    className="w-full mt-1 flex items-center justify-between text-xs text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    <span>
-                      Difficulty: <span className="text-foreground font-semibold capitalize">{alarm.mission_config?.difficulty ?? 'medium'}</span>
-                      {' · '}
-                      Tasks: <span className="text-foreground font-semibold">{alarm.mission_config?.count ?? 3}</span>
-                      {/* ✅ QR/Barcode এর target দেখাও */}
-                      {(alarm.verification_type === 'qr' || alarm.verification_type === 'barcode') &&
-                        alarm.mission_config?.targetBarcode && (
-                          <span className="text-primary"> · "{alarm.mission_config.targetBarcode}"</span>
-                        )}
-                      {/* ✅ Photo এর location দেখাও */}
-                      {alarm.verification_type === 'photo' &&
-                        alarm.mission_config?.photoLocation && (
-                          <span className="text-primary"> · {alarm.mission_config.photoLocation}</span>
-                        )}
-                    </span>
-                    <ChevronRight className="h-3 w-3" />
-                  </button>
-                )}
               </div>
 
               {/* Sound + vibration */}
@@ -764,7 +709,7 @@ export function RiseAlarmEditor({
                     <Tag className="h-3 w-3" /> Label
                   </Label>
                   <Input
-                    placeholder="কেন উঠছো? (optional)"
+                    placeholder="Why are you waking up? (optional)"
                     value={alarm.label}
                     maxLength={50}
                     onChange={(e) => setAlarm((p) => ({ ...p, label: e.target.value.slice(0, 50) }))}
@@ -773,8 +718,8 @@ export function RiseAlarmEditor({
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {[
                       { label: 'Fajr 🤲', value: 'Fajr prayer 🤲' },
-                      { label: 'Gym 💪',  value: 'আজ gym যাবো 💪' },
-                      { label: 'Study 📚', value: 'পরীক্ষা আছে 📚' },
+                      { label: 'Gym 💪',  value: 'Hitting the gym 💪' },
+                      { label: 'Study 📚', value: 'Time to study 📚' },
                       { label: 'Work 💼', value: 'Early work 💼' },
                       { label: 'Walk 🌿', value: 'Morning walk 🌿' },
                     ].map((s) => (
@@ -859,10 +804,10 @@ export function RiseAlarmEditor({
               </div>
 
             </div>
-          </ScrollArea>
+          </div>
 
           {/* Save bar */}
-          <div className="shrink-0 border-t border-border bg-background/95 backdrop-blur-sm px-4 py-3 pb-[max(env(safe-area-inset-top),0.75rem)] sticky bottom-0">
+          <div className="shrink-0 border-t border-border bg-background/95 backdrop-blur-sm px-4 py-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] sticky bottom-0">
             <Button
               onClick={handleSave}
               disabled={isSaving}
@@ -871,16 +816,22 @@ export function RiseAlarmEditor({
               {isSaving ? 'Saving...' : isEditing ? 'Update Alarm' : 'Save Alarm'}
             </Button>
           </div>
+          <AnalogClockPicker
+        isOpen={showTimePicker}
+        title="Set Alarm Time"
+        initialHours={parseInt((alarm.alarm_time || "06:00").split(":")[0], 10)}
+        initialMinutes={parseInt((alarm.alarm_time || "06:00").split(":")[1], 10)}
+        onConfirm={(h, m) => {
+          const val = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+          setAlarm((p) => ({ ...p, alarm_time: val }));
+          setShowTimePicker(false);
+        }}
+        onClose={() => setShowTimePicker(false)}
+      />
         </SheetContent>
       </Sheet>
 
-      {showTimePicker && (
-        <ScrollTimePicker
-          value={alarm.alarm_time}
-          onSaveTime={(t) => setAlarm((p) => ({ ...p, alarm_time: t }))}
-          onClose={() => setShowTimePicker(false)}
-        />
-      )}
+      
 
       {showRingtonePicker && (
         <RingtoneSheet
@@ -901,14 +852,14 @@ export function RiseAlarmEditor({
 
       {missionConfigOpen && (
         <MissionConfigRouter
-          missionId={alarm.verification_type}
-          value={alarm.mission_config ?? DEFAULT_MISSION_CONFIG}
+          missionId={pendingMission ?? alarm.verification_type}
+          value={pendingMission === alarm.verification_type ? alarm.mission_config ?? DEFAULT_MISSION_CONFIG : DEFAULT_MISSION_CONFIG}
           onSave={(cfg) => {
             try {
               const globalCfg = { difficulty: cfg.difficulty, count: cfg.count };
               localStorage.setItem(`rise_mission_cfg_${alarm.verification_type}`, JSON.stringify(globalCfg));
             } catch {}
-            setAlarm((p) => ({ ...p, mission_config: cfg }));
+            setAlarm((p) => ({ ...p, verification_type: pendingMission ?? p.verification_type, mission_config: cfg }));
             setMissionConfigOpen(false);
           }}
           onClose={() => setMissionConfigOpen(false)}
@@ -933,130 +884,4 @@ function PresetChip({ active, onClick, children }: { active: boolean; onClick: (
     </button>
   );
 }
-
-// ─── Wheel Time Picker ────────────────────────────────────────────────────────
-
-const HOURS   = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-const AMPM    = ['AM', 'PM'];
-
-function ScrollTimePicker({ value, onSaveTime, onClose }: { value: string; onSaveTime: (t: string) => void; onClose: () => void }) {
-  const [h24, m]    = value.split(':').map(Number);
-  const initialAmpm = h24 >= 12 ? 'PM' : 'AM';
-  const initialH12  = h24 % 12 || 12;
-
-  const [picked, setPicked] = useState({
-    hour:   String(initialH12).padStart(2, '0'),
-    minute: String(m).padStart(2, '0'),
-    ampm:   initialAmpm,
-  });
-
-  const handleComplete = () => {
-    let h = parseInt(picked.hour, 10) % 12;
-    if (picked.ampm === 'PM') h += 12;
-    onSaveTime(`${String(h).padStart(2, '0')}:${picked.minute}`);
-    onClose();
-  };
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[99999] flex items-end justify-center bg-black/60 backdrop-blur-sm"
-      style={{ touchAction: 'pan-y', pointerEvents: 'auto' }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div
-        className="w-full max-w-md bg-card text-card-foreground border-t border-border rounded-t-3xl overflow-hidden shadow-2xl animate-in slide-in-from-bottom duration-200"
-        onClick={(e) => e.stopPropagation()}
-        style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0px)', touchAction: 'pan-y' }}
-      >
-        <div className="flex justify-center pt-3 pb-1">
-          <div className="bg-muted w-10 h-1 rounded-full" />
-        </div>
-        <div className="text-center pt-2 pb-1">
-          <h3 className="text-base font-bold">Pick a time</h3>
-          <p className="text-xs text-muted-foreground">Scroll the wheels</p>
-        </div>
-        <div
-          className="relative px-4 py-3 select-none"
-          style={{ touchAction: 'pan-y', WebkitUserSelect: 'none' }}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchMove={(e)  => e.stopPropagation()}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div className="pointer-events-none absolute left-4 right-4 top-1/2 -translate-y-1/2 h-10 rounded-xl bg-primary/10 border-y border-primary/20" />
-          <Picker value={picked} onChange={(v) => setPicked(v as typeof picked)} wheelMode="natural" height={200} itemHeight={40}>
-            <Picker.Column name="hour">
-              {HOURS.map((h) => (
-                <Picker.Item key={h} value={h}>
-                  {({ selected }) => (
-                    <span className={cn('tabular-nums transition-all', selected ? 'text-primary text-3xl font-black' : 'text-muted-foreground text-xl font-semibold')}>{h}</span>
-                  )}
-                </Picker.Item>
-              ))}
-            </Picker.Column>
-            <Picker.Column name="minute">
-              {MINUTES.map((m) => (
-                <Picker.Item key={m} value={m}>
-                  {({ selected }) => (
-                    <span className={cn('tabular-nums transition-all', selected ? 'text-primary text-3xl font-black' : 'text-muted-foreground text-xl font-semibold')}>{m}</span>
-                  )}
-                </Picker.Item>
-              ))}
-            </Picker.Column>
-            <Picker.Column name="ampm">
-              {AMPM.map((a) => (
-                <Picker.Item key={a} value={a}>
-                  {({ selected }) => (
-                    <span className={cn('transition-all', selected ? 'text-primary text-2xl font-black' : 'text-muted-foreground text-base font-semibold')}>{a}</span>
-                  )}
-                </Picker.Item>
-              ))}
-            </Picker.Column>
-          </Picker>
-        </div>
-        <div className="px-4 pb-4 pt-2 flex gap-2">
-          <Button variant="ghost" onClick={onClose} className="flex-1 h-12 rounded-2xl font-semibold">Cancel</Button>
-          <Button onClick={handleComplete} className="flex-1 h-12 rounded-2xl font-bold">Set Time</Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-// ─── Ringtone Sheet ───────────────────────────────────────────────────────────
-
-import { RingtonePicker as DynamicRingtonePicker } from './RingtonePicker';
-
-function RingtoneSheet({ selectedId, onSelect, onClose }: { selectedId?: string; onSelect: (uri: string, name: string, id: string) => void; onClose: () => void }) {
-  return createPortal(
-    <div
-      style={{ position: 'fixed', inset: 0, zIndex: 99999, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', background: 'rgba(0,0,0,0.5)', pointerEvents: 'auto' }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div
-        className="bg-background text-foreground border-t border-border"
-        style={{ width: '100%', maxWidth: 480, borderRadius: '24px 24px 0 0', height: '85dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 -8px 40px rgba(0,0,0,0.3)' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-5 py-3 border-b border-border shrink-0">
-          <div>
-            <p className="font-bold text-base">Ringtones</p>
-            <p className="text-xs text-muted-foreground">Select your wake-up sound</p>
-          </div>
-          <button onClick={onClose} className="h-8 w-8 rounded-full bg-muted flex items-center justify-center hover:bg-muted/80 transition-colors">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="flex-1 min-h-0">
-          <DynamicRingtonePicker selectedId={selectedId} onSelect={(uri, rt) => onSelect(uri, rt.name, rt.id)} />
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-
-
 

@@ -57,6 +57,10 @@ public class NativeRingtonePickerPlugin extends Plugin {
             call.resolve(ret);
             return;
         }
+        try {
+            int takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+            getContext().getContentResolver().takePersistableUriPermission(uri, takeFlags);
+        } catch (Throwable ignored) {}
         String title = null;
         try {
             android.media.Ringtone r = RingtoneManager.getRingtone(getContext(), uri);

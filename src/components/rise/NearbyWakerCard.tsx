@@ -85,7 +85,7 @@ export function NearbyWakerCard({ waker, showDistance, isCurrentUser, showAlarmL
         <span className={cn('absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#111118]', dot)} />
         {waker.first_in_thana && (
           <span
-            title="Thana এ আজ প্রথম"
+            title="First in your area today"
             className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-[#FFD740] text-black flex items-center justify-center shadow-[0_0_10px_rgba(255,215,64,0.6)]"
           >
             <Star className="h-3 w-3 fill-current" />

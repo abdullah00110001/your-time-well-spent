@@ -26,11 +26,12 @@ import { toast } from 'sonner';
 import { RiseBottomNav } from '@/components/rise/RiseBottomNav';
 import { RiseHeader } from '@/components/rise/RiseHeader';
 import { RiseAlarmCard } from '@/components/rise/RiseAlarmCard';
-import { NextAlarmRing } from '@/components/rise/NextAlarmRing';
+import { RisePromiseCard } from '@/components/rise/home/RisePromiseCard';
 import { AscentRail, AscentNode } from '@/components/rise/ascent/AscentRail';
 import { ThermalDrift } from '@/components/rise/ascent/ThermalDrift';
 import { missionLabel } from '@/lib/rise/missionLabel';
 import { RiseAlarmEditor } from '@/components/rise/RiseAlarmEditor';
+import { readEditorDraft } from '@/components/rise/editor/editorDraft';
 import { RiseReports } from '@/components/rise/RiseReports';
 import { RiseSettings } from '@/components/rise/RiseSettings';
 import CommunityWakeFeed from '@/components/rise/CommunityWakeFeed';
@@ -66,6 +67,13 @@ interface RiseAlarm {
   vibration_enabled?: boolean;
   ringtone_url?: string | null;
   ringtone_name?: string | null;
+  /* Editor-only extras (wallpaper, ringtone picker, toggles) */
+  mission_config?: any;
+  wallpaper_url?: string | null;
+  ringtone_id?: string | null;
+  extra_loud?: boolean;
+  label_reminder?: boolean;
+  time_reminder?: boolean;
 }
 
 interface RiseStreak {
@@ -96,6 +104,14 @@ export default function RisePage() {
   >(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingAlarm, setEditingAlarm] = useState<RiseAlarm | null>(null);
+  useEffect(() => {
+    const draft = readEditorDraft();
+    if (draft?.alarm) {
+      setEditingAlarm(draft.alarm);
+      setEditorOpen(true);
+    }
+  }, []);
+
   const [backFlash, setBackFlash] = useState(false);
   const [railSweep, setRailSweep] = useState(false);
 
@@ -115,10 +131,15 @@ export default function RisePage() {
     let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
     const handlerPromise = App.addListener('backButton', () => {
-      setBackFlash(true);
-      if (flashTimer) clearTimeout(flashTimer);
-      flashTimer = setTimeout(() => setBackFlash(false), 600);
-      // Intentionally do not call App.exitApp() or history.back() — back is suppressed.
+      if (editorOpen) {
+        setEditorOpen(false);
+        return;
+      }
+      if (activeTab !== 'alarms') {
+        setActiveTab('alarms');
+        return;
+      }
+      navigate(-1);
     });
 
     handlerPromise.then((h) => {
@@ -180,7 +201,7 @@ export default function RisePage() {
   useEffect(() => {
     updateNextAlarmRef.current = updateNextAlarm;
     updateNextAlarm();
-  });
+  }, [alarms]);
   useEffect(() => {
     const interval = setInterval(() => updateNextAlarmRef.current(), 60000);
     return () => clearInterval(interval);
@@ -496,33 +517,21 @@ export default function RisePage() {
             <div className="rise-os relative">
               <ThermalDrift className="h-[280px]" />
 
-              <AscentRail sweep={railSweep} className="relative">
-                {/* Hero node: the next alarm */}
-                <AscentNode index={0} active={!!nextAlarm}>
-                  <NextAlarmRing
-                    time={nextAlarm?.time ?? null}
-                    countdown={nextAlarm?.countdown ?? null}
-                    progress={nextAlarm?.progress ?? 0}
-                    intention={nextAlarm?.alarm?.intention ?? null}
-                    missionLabel={nextAlarm ? missionLabel(nextAlarm.alarm) : null}
-                  />
-                </AscentNode>
+              <RisePromiseCard
+                time={nextAlarm?.time ?? null}
+                countdown={nextAlarm?.countdown ?? null}
+                intention={nextAlarm?.alarm?.intention ?? null}
+                missionLabel={nextAlarm ? missionLabel(nextAlarm.alarm) : null}
+                onCreate={handleCreateAlarm}
+                onCommit={handleCommit}
+              />
 
-                {alarms.length === 0 ? (
-                  <AscentNode index={1}>
-                    <Card className="border-dashed">
-                      <CardContent className="py-10 text-center">
-                        <Sunrise className="h-12 w-12 mx-auto mb-3 text-muted-foreground/40" />
-                        <h3 className="font-semibold mb-3">What will tomorrow's you thank you for?</h3>
-                        <Button onClick={handleCreateAlarm}>Set tonight's intention</Button>
-                      </CardContent>
-                    </Card>
-                  </AscentNode>
-                ) : (
-                  alarms.map((alarm, i) => (
+              {alarms.length > 0 && (
+                <AscentRail sweep={railSweep} className="relative mt-5">
+                  {alarms.map((alarm, i) => (
                     <AscentNode
                       key={alarm.id}
-                      index={i + 1}
+                      index={i}
                       active={alarm.id === nextAlarm?.alarm?.id}
                       onSwipeUp={!alarm.is_enabled ? () => toggleAlarm(alarm.id, true) : undefined}
                       onSwipeDown={alarm.is_enabled ? () => toggleAlarm(alarm.id, false) : undefined}
@@ -535,19 +544,9 @@ export default function RisePage() {
                         onDuplicate={handleDuplicateAlarm}
                       />
                     </AscentNode>
-                  ))
-                )}
-              </AscentRail>
-
-              {/* horizon: everything above is committed, below is still night */}
-              <div className="rise-horizon mt-5" />
-
-              <Button
-                onClick={handleCommit}
-                className="mt-4 w-full h-12 rounded-full text-base font-semibold"
-              >
-                Commit to tomorrow
-              </Button>
+                  ))}
+                </AscentRail>
+              )}
             </div>
           )}
 
@@ -574,14 +573,22 @@ export default function RisePage() {
                   intention: editingAlarm.intention || '',
                   label: editingAlarm.label || '',
                   verification_type: editingAlarm.verification_type,
+                  mission_config: editingAlarm.mission_config,
                   snooze_limit: editingAlarm.snooze_limit,
                   snooze_interval_minutes: editingAlarm.snooze_interval_minutes || 5,
                   sound_type: editingAlarm.sound_type || 'default',
                   vibration_enabled: editingAlarm.vibration_enabled ?? true,
                   volume: 80,
-                  gentle_wakeup_seconds: 30
+                  gentle_wakeup_seconds: 30,
+                  wallpaper_url: editingAlarm.wallpaper_url || null,
+                  ringtone_url: editingAlarm.ringtone_url || null,
+                  ringtone_name: editingAlarm.ringtone_name || null,
+                  ringtone_id: editingAlarm.ringtone_id || null,
+                  extra_loud: editingAlarm.extra_loud ?? false,
+                  label_reminder: editingAlarm.label_reminder ?? false,
+                  time_reminder: editingAlarm.time_reminder ?? false,
                 }
-              : undefined
+             : undefined
           }
           isEditing={!!editingAlarm}
         />

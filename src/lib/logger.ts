@@ -65,10 +65,25 @@ export function formatLocal(entries: LocalLogEntry[]) {
 
 /** Full text: native file on Android, local buffer on web. */
 export async function readDeviceLog(): Promise<{ text: string; path: string }> {
+  let nativeText = '';
+  let nativePath = isNativeLog ? 'android log file' : 'browser storage';
   if (isNativeLog) {
-    try { return await LifeLogNative.read({ maxChars: 400_000 }); } catch { /* fall through */ }
+    try {
+      const res = await LifeLogNative.read({ maxChars: 400_000 });
+      if (res) {
+        nativeText = res.text || '';
+        if (res.path) nativePath = res.path;
+      }
+    } catch { /* fall through */ }
   }
-  return { text: formatLocal([...load()]), path: 'browser storage' };
+  const localText = formatLocal([...load()]);
+  if (nativeText.trim().length > 0 && localText.trim().length > 0) {
+    return { text: `${nativeText}
+--- [In-App JS Logs] ---
+${localText}`, path: nativePath };
+  }
+  if (nativeText.trim().length > 0) return { text: nativeText, path: nativePath };
+  return { text: localText || 'No log entries recorded yet.', path: nativePath };
 }
 
 export async function clearDeviceLog() {

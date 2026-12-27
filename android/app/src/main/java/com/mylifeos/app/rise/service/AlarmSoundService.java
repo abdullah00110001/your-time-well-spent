@@ -261,7 +261,11 @@ public class AlarmSoundService extends Service {
             Uri sound = null;
             if (currentSoundUri != null && !currentSoundUri.isEmpty()) {
                 try {
-                    sound = Uri.parse(currentSoundUri);
+                    String uriStr = currentSoundUri;
+                    if (uriStr.startsWith("device:")) {
+                        uriStr = uriStr.substring("device:".length());
+                    }
+                    sound = Uri.parse(uriStr);
                 } catch (Exception e) {
                     Log.w(TAG, "Bad SOUND_URI, falling back: " + currentSoundUri);
                     sound = null;
@@ -303,6 +307,18 @@ public class AlarmSoundService extends Service {
                 // Section 0.3 — the ramp is the default behaviour now: start low
                 // and climb smoothly to full volume over the configured duration.
                 boolean ramp = extraLoud || AlarmSettingsPreferences.isCrescendoEnabled(this);
+                if (extraLoud) {
+                    try {
+                        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                        if (am != null) {
+                            int max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+                            am.setStreamVolume(AudioManager.STREAM_ALARM, max, 0);
+                            Log.d(TAG, "🔊 Extra Loud: Alarm stream locked to max volume: " + max);
+                        }
+                    } catch (Throwable t) {
+                        Log.w(TAG, "Could not set max stream volume", t);
+                    }
+                }
                 if (ramp) {
                     float start = AlarmSettingsPreferences.RAMP_START_FRACTION;
                     mp.setVolume(start, start);

@@ -170,7 +170,7 @@ public final class BlockingOverlay {
     // Shield block card. Overlay tier 1 (accessibility) and tier 2 (system overlay).
     // ---------------------------------------------------------------------------
     private static final long CARD_FAILSAFE_MS = 30_000L;
-    private static final long NIGHT_CARD_DISPLAY_MS = 10_000L;
+    private static final long NIGHT_CARD_DISPLAY_MS = 30_000L;
     private static final Handler cardHandler = new Handler(Looper.getMainLooper());
 
     public static synchronized boolean showScheduledNightCard(
@@ -217,6 +217,7 @@ public final class BlockingOverlay {
             wm.addView(ui.root, lp);
             activeView = ui.root;
             activeWindowManager = wm;
+            nightCardUntil = android.os.SystemClock.elapsedRealtime() + NIGHT_CARD_DISPLAY_MS;
             final View shown = ui.root;
             final Runnable[] update = new Runnable[1];
             update[0] = () -> {
@@ -380,7 +381,15 @@ public final class BlockingOverlay {
         }
     }
 
+    private static volatile long nightCardUntil = 0L;
+
+    /** True while a Sleep to Rise card is on screen (its 10 s window). */
+    public static boolean isNightCardShowing() {
+        return activeView != null && android.os.SystemClock.elapsedRealtime() < nightCardUntil;
+    }
+
     public static synchronized void hide() {
+        nightCardUntil = 0L;
         if (activeView != null && activeWindowManager != null) {
             try { activeWindowManager.removeViewImmediate(activeView); }
             catch (Throwable ignored) {}

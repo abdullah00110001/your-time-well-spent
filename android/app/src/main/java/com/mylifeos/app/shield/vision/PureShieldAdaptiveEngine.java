@@ -335,8 +335,8 @@ public class PureShieldAdaptiveEngine {
     public int getCaptureWidth(int screenWidth) {
         switch (deviceTier) {
             case HIGH: return Math.min(screenWidth, 720);
-            case MID:  return Math.min(screenWidth, 480);  // was 540 — reduced for MID
-            case LOW:  return Math.min(screenWidth, 320);  // was 360 — reduced for LOW
+            case MID:  return Math.min(screenWidth, 720);  // Increased for better accuracy
+            case LOW:  return Math.min(screenWidth, 540);  // Increased for better accuracy
             default:   return 480;
         }
     }
@@ -344,8 +344,8 @@ public class PureShieldAdaptiveEngine {
     public int getCaptureHeight(int screenHeight) {
         switch (deviceTier) {
             case HIGH: return Math.min(screenHeight, 1280);
-            case MID:  return Math.min(screenHeight, 854);
-            case LOW:  return Math.min(screenHeight, 568);
+            case MID:  return Math.min(screenHeight, 1280);
+            case LOW:  return Math.min(screenHeight, 960);
             default:   return 854;
         }
     }
@@ -382,6 +382,7 @@ public class PureShieldAdaptiveEngine {
         if (fastModeFallback != null && !fastModeFallback.isDone()) {
             fastModeFallback.cancel(false);
         }
+        Log.d(TAG, "Fast mode boosted");
         // Auto-restore base interval after 5 seconds
         fastModeFallback = scheduler.schedule(
             () -> {

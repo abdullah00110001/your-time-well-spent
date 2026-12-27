@@ -68,7 +68,7 @@ export function InstalledAppPicker({
       setNativeUnavailable(false);
       try {
         if (isNative && isAndroid) {
-          const res = await Shield.getInstalledApps({ icons: false });
+          const res = await Shield.getInstalledApps({ icons: true });
           const list = (res?.apps ?? [])
             .filter((a) => a?.packageName)
             .map((a) => ({ id: a.packageName, name: a.appName || a.packageName, icon: a.icon }));

@@ -12,13 +12,12 @@ import java.util.Set;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PureShieldConfig — All runtime settings for the vision feature
-// ─────────────────────────────────────────────────────────────────────────────
 public class PureShieldConfig {
 
     public enum BlurGender { FEMALE, MALE, BOTH }
 
     private BlurGender blurGender         = BlurGender.BOTH;
-    private PureShieldBlurView.BlurStyle blurStyle = PureShieldBlurView.BlurStyle.PIXELATE;
+    private PureShieldBlurView.BlurStyle blurStyle = PureShieldBlurView.BlurStyle.BLUR;
     private float confidenceThreshold = 0.40f;
     private int blurOpacity               = 100;
     private int blurPaddingPct = 35;
@@ -28,6 +27,7 @@ public class PureShieldConfig {
     private boolean enabled               = true;
     private boolean pauseOnBatteryBelow20 = true;
     private boolean showShieldIcon        = true;
+    private boolean fullScreenBlur        = false;
 
     public PureShieldConfig() {}
 
@@ -42,6 +42,7 @@ public class PureShieldConfig {
     public boolean isEnabled()                                 { return enabled; }
     public boolean isPauseOnBatteryBelow20()                   { return pauseOnBatteryBelow20; }
     public boolean isShowShieldIcon()                          { return showShieldIcon; }
+    public boolean isFullScreenBlur()                          { return fullScreenBlur; }
 
     public void setBlurGender(BlurGender g)                    { this.blurGender = g; }
     public void setBlurStyle(PureShieldBlurView.BlurStyle s)   { this.blurStyle = s; }
@@ -54,4 +55,5 @@ public class PureShieldConfig {
     public void setEnabled(boolean e)                          { this.enabled = e; }
     public void setPauseOnBatteryBelow20(boolean p)            { this.pauseOnBatteryBelow20 = p; }
     public void setShowShieldIcon(boolean s)                   { this.showShieldIcon = s; }
+    public void setFullScreenBlur(boolean f)                   { this.fullScreenBlur = f; }
 }

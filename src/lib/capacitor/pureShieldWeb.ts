@@ -27,6 +27,7 @@ export class PureShieldWeb extends WebPlugin implements PureShieldPluginInterfac
     debugOverlay:          false,
     enabled:               false,
     pauseOnBatteryBelow20: true,
+    fullScreenBlur:        false,
   };
 
   private targetPackages: string[] = [];
@@ -88,6 +89,9 @@ export class PureShieldWeb extends WebPlugin implements PureShieldPluginInterfac
       lastInferenceMs:  18,
     };
   }
+
+  async isIgnoringBatteryOptimizations() { return { ignoring: true }; }
+  async requestIgnoreBatteryOptimizations() { return; }
 
   async getModelStatus(): Promise<ModelStatus> {
     return { status: 'OK' };

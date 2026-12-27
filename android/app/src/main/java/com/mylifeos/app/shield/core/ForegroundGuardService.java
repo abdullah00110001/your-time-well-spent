@@ -21,7 +21,6 @@ import androidx.core.app.NotificationCompat;
 
 import com.mylifeos.app.MainActivity;
 import com.mylifeos.app.R;
-import com.mylifeos.app.nighttorise.NightToRiseManager;
 import com.mylifeos.app.shield.ShieldPreferences;
 
 import java.text.SimpleDateFormat;
@@ -101,7 +100,6 @@ public class ForegroundGuardService extends Service {
     public static synchronized void forceSync(Context ctx) {
         lastSyncAt = 0L;
         lastSyncNeeded = null;
-        com.mylifeos.app.nighttorise.NightToRiseManager.invalidateSafetyCache();
         sync(ctx);
     }
 
@@ -109,9 +107,7 @@ public class ForegroundGuardService extends Service {
         long now = android.os.SystemClock.elapsedRealtime();
         if (lastSyncNeeded != null && now - lastSyncAt < SYNC_MIN_INTERVAL_MS) return;
         try {
-            com.mylifeos.app.nighttorise.NightToRisePreferences n2rPrefs =
-                new com.mylifeos.app.nighttorise.NightToRisePreferences(ctx);
-            boolean n2rOn = n2rPrefs.isEnabled();
+            boolean n2rOn = ShieldLockScheduler.isActive(ctx);
             Set<String> blocked = new ShieldPreferences(ctx).getBlockedApps();
             boolean shieldOn = blocked != null && !blocked.isEmpty();
             boolean needed = n2rOn || shieldOn;
@@ -207,9 +203,11 @@ public class ForegroundGuardService extends Service {
     public IBinder onBind(Intent intent) { return null; }
 
     private void pass() {
-        NightToRiseManager n2r = NightToRiseManager.get(this);
-        NightToRiseManager.Decision probe = n2r.decide(System.currentTimeMillis(), PROBE_PACKAGE);
-        if (probe.shouldBlock) nextDelay = POLL_FAST_MS;
+        boolean scheduleActive = ShieldLockScheduler.isActive(this);
+        String kind = scheduleActive ? ShieldLockScheduler.activeKind(this) : "sleep";
+        String phase = scheduleActive ? ("rise".equals(kind) ? "RISE_LOCK" : "SLEEP_LOCK") : "OFF";
+        if (scheduleActive) nextDelay = POLL_FAST_MS;
+
         // Screen off: no app can be opened, so skip all system_server queries.
         String pkg = screenOn ? currentForegroundPackage() : lastKnownPkg;
 
@@ -217,14 +215,11 @@ public class ForegroundGuardService extends Service {
             com.mylifeos.app.shield.ShieldAccessibilityService.isConnected()
             || hasA11yPermCached();
 
-        BlockEnforcer.noteGuardPass(probe.phase.name(), probe.shouldBlock, pkg,
+        BlockEnforcer.noteGuardPass(phase, scheduleActive, pkg,
             hasUsageAccess(), accessibilityAvailable);
 
-        // Announce guard start / end / timer completion to the user.
-        com.mylifeos.app.nighttorise.GuardTransitionNotifier.onDecision(this, probe);
-
         // FIX: when nothing is actively locking AND Shield has no blocked apps
-        // AND N2R feature is off — stop so Sleep Guard auto-releases correctly.
+        // AND no schedule is active — stop so the service auto-releases correctly.
         boolean shieldHasBlocked = false;
         try {
             Set<String> blockedApps = new ShieldPreferences(this).getBlockedApps();
@@ -232,16 +227,16 @@ public class ForegroundGuardService extends Service {
         } catch (Throwable ignored) {}
 
         if (shieldHasBlocked) nextDelay = POLL_FAST_MS;
-        if (!probe.shouldBlock && !shieldHasBlocked && !n2r.prefs().isEnabled()) {
+        if (!scheduleActive && !shieldHasBlocked) {
             stopSelf();
             return;
         }
 
-        updateNotification(probe, pkg != null && canLeaveApp());
+        updateNotification(pkg != null && canLeaveApp(), kind, scheduleActive);
 
         if (com.mylifeos.app.shield.ShieldAccessibilityService.isConnected()) { return; }
         if (pkg == null) {
-            if (probe.shouldBlock) com.mylifeos.app.LifeLog.w2(TAG, "Lock active but no foreground-app signal available");
+            if (scheduleActive) com.mylifeos.app.LifeLog.w2(TAG, "Lock active but no foreground-app signal available");
             return;
         }
         BlockEnforcer.enforce(this, pkg, this::goHome);
@@ -311,7 +306,7 @@ public class ForegroundGuardService extends Service {
                 int type = e.getEventType();
                 boolean resumed = type == UsageEvents.Event.MOVE_TO_FOREGROUND
                     || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                        && type == UsageEvents.Event.ACTIVITY_RESUMED);
+                    && type == UsageEvents.Event.ACTIVITY_RESUMED);
                 if (resumed) last = e.getPackageName();
             }
             return last;
@@ -347,54 +342,31 @@ public class ForegroundGuardService extends Service {
         }
     }
 
-    private void updateNotification(NightToRiseManager.Decision probe, boolean canEnforce) {
+    private void updateNotification(boolean canEnforce, String kind, boolean scheduleActive) {
         String title;
         String text;
 
-        // The retired N2R manager always reports OFF. The scheduled Shield lock
-        // is the actual source of truth, not the merged Shield blocklist.
-        if (ShieldLockScheduler.isActive(this)) {
-            String kind = ShieldLockScheduler.activeKind(this);
+        if (scheduleActive) {
+            String label = "rise".equals(kind) ? "Rise Guard" : "Sleep Guard";
             long end = ShieldLockScheduler.activeEnd(this);
             int count = ShieldLockScheduler.lockedAppCount(this);
-            title = "Sleep to Rise — " + ("rise".equals(kind) ? "Rise Guard" : "Sleep Guard") + " is on";
+            title = "Sleep to Rise — " + label + " is on";
             text = count + " app" + (count == 1 ? "" : "s") + " blocked by Sleep to Rise"
                 + (end > 0 ? " · until " + new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(end)) : "");
             postStatus(title, text);
             return;
         }
 
-        boolean locking = probe.shouldBlock;
-        if (locking && !canEnforce) {
-            title = "Sleep to Rise — permission needed";
-            text = "Grant Usage Access or Accessibility to enforce this lock";
-        } else if (locking) {
-            String until = probe.endTimeMs > 0
-                ? new SimpleDateFormat("h:mm a", Locale.getDefault()).format(new Date(probe.endTimeMs))
-                : null;
-            // FIX: read actual phase, not hardcoded "sleep lock"
-            boolean isRise = probe.phase == NightToRiseManager.Phase.RISE_LOCK;
-            title = isRise
-                ? "🌅 Sleep to Rise — rise lock ACTIVE"
-                : "🌙 Sleep to Rise — sleep lock ACTIVE";
-            text = "Only your allowed apps can open"
-                + (until != null ? " · until " + until : "");
-        } else {
-            int blockedCount = 0;
-            try {
-                Set<String> blocked = new ShieldPreferences(this).getBlockedApps();
-                blockedCount = blocked == null ? 0 : blocked.size();
-            } catch (Throwable ignored) {}
-            switch (probe.phase) {
-                case PAUSED:       title = "Sleep to Rise — paused tonight"; break;
-                case INACTIVE_DAY: title = "Sleep to Rise — not scheduled today"; break;
-                case OFF:          title = "Shield protection running"; break;
-                default:           title = "Sleep to Rise — armed"; break;
-            }
-            text = blockedCount > 0
-                ? blockedCount + " app" + (blockedCount == 1 ? "" : "s") + " blocked by Shield"
-                : "Lock is not enforcing right now";
-        }
+        int blockedCount = 0;
+        try {
+            Set<String> blocked = new ShieldPreferences(this).getBlockedApps();
+            blockedCount = blocked == null ? 0 : blocked.size();
+        } catch (Throwable ignored) {}
+
+        title = "Shield protection running";
+        text = blockedCount > 0
+            ? blockedCount + " app" + (blockedCount == 1 ? "" : "s") + " blocked by Shield"
+            : "Lock is not enforcing right now";
 
         postStatus(title, text);
     }
