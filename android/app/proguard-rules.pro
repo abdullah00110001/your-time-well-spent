@@ -87,3 +87,11 @@
 # ── AndroidX WorkManager ──
 -keep class androidx.work.** { *; }
 -dontwarn androidx.work.**
+# Android does not include javax.annotation-processing APIs at runtime
+-dontwarn javax.lang.model.**
+-dontwarn javax.lang.model.element.**
+-dontwarn javax.lang.model.type.**
+-dontwarn javax.lang.model.util.**
+-dontwarn autovalue.shaded.com.squareup.javapoet.**
+-dontwarn com.google.auto.value.**
+-dontwarn com.google.auto.**
