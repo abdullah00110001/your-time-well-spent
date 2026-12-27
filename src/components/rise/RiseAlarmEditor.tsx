@@ -46,6 +46,7 @@ import {
  } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { lightImpact, mediumImpact } from '@/lib/capacitor/nativeHaptics';
 import {
   scheduleRecurringAlarm,
   cancelAlarmByUuid,
@@ -165,6 +166,7 @@ export function RiseAlarmEditor({
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const [wallpaperLoading, setWallpaperLoading] = useState(false);
   const wallpaperBusyRef = useRef(false);
+  const tapFeedback = () => { void lightImpact(); };
 
   useEffect(() => {
     if (!open) return;
@@ -232,6 +234,7 @@ export function RiseAlarmEditor({
   }, [open]);
 
   const toggleDay = (day: number) => {
+    tapFeedback();
     setAlarm((prev) => ({
       ...prev,
       days_of_week: prev.days_of_week.includes(day)
@@ -241,6 +244,7 @@ export function RiseAlarmEditor({
   };
 
   const setQuickRepeat = (preset: 'daily' | 'weekdays' | 'weekends' | 'once') => {
+    tapFeedback();
     const map = {
       daily:    [0, 1, 2, 3, 4, 5, 6],
       weekdays: [1, 2, 3, 4, 5],
@@ -338,6 +342,7 @@ export function RiseAlarmEditor({
   const pickWallpaper = async () => {
     saveEditorDraft(alarm);
     if (wallpaperBusyRef.current) return; // guard against duplicate taps
+    tapFeedback();
     wallpaperBusyRef.current = true;
     try {
       const { isNative } = await import('@/lib/capacitor/platform');
@@ -407,11 +412,13 @@ export function RiseAlarmEditor({
   };
 
   const handleWallpaperRemove = () => {
+    tapFeedback();
     setAlarm((p) => ({ ...p, wallpaper_url: null }));
   };
 
   const handleSave = async () => {
     if (isSaving) return; // ✅ double-tap block
+    void mediumImpact();
     setIsSaving(true);
     try {
     if (alarm.days_of_week.length === 0) {
