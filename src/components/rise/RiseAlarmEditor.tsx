@@ -138,6 +138,8 @@ const MISSIONS = [
   { id: 'typing', name: 'Typing', icon: Type },
   { id: 'steps',  name: 'Steps',  icon: Footprints },
   { id: 'squats', name: 'Squats', icon: Dumbbell },
+  { id: 'pushup', name: 'Push-ups', icon: Dumbbell },
+  { id: 'jumpingjack', name: 'Jumping Jacks', icon: Dumbbell },
   { id: 'none',   name: 'None',   icon: X },
 ];
 

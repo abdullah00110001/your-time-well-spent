@@ -14,6 +14,7 @@ import { PhotoMission } from './PhotoMission';
 import { TypingMission } from './TypingMission';
 import { StepMission, requiredStepsFor } from './StepMission';
 import { SquatsMission, requiredSquatsFor } from './SquatsMission';
+import { ExerciseMission } from './ExerciseMission';
 import { MissionStage, type MissionKind } from './MissionStage';
 
 export type MissionDifficulty = 'easy' | 'medium' | 'hard';
@@ -30,7 +31,7 @@ export interface MissionConfig {
 /** Maximum reference photos a Photo mission can register. */
 export const MAX_PHOTOS = 20;
 interface Props { missionId: string; value: MissionConfig; onSave: (cfg: MissionConfig) => void; onClose: () => void }
-const titles: Record<MissionKind, string> = { math: 'Math', shake: 'Shake', steps: 'Steps', squats: 'Squats', qr: 'QR / Barcode', photo: 'Photo', typing: 'Typing' };
+const titles: Record<MissionKind, string> = { math: 'Math', shake: 'Shake', steps: 'Steps', squats: 'Squats', squat: 'Squats (AI)', pushup: 'Push-ups (AI)', jumpingjack: 'Jumping Jacks (AI)', qr: 'QR / Barcode', photo: 'Photo', typing: 'Typing' };
 const phrases = ['Keep shining', 'I am ready for today', 'Rise and conquer', 'Every morning is a fresh start', 'Bismillah', 'Alhamdulillah for today', 'Make today count', 'I choose to be productive', 'بسم الله الرحمن الرحيم', 'Today I will give my best'];
 const inputClass = 'w-full min-w-0 rounded-lg border border-border bg-muted px-3 py-3 text-sm text-foreground outline-none focus:border-primary';
 
@@ -131,8 +132,9 @@ function MissionSetup({ kind, value, onSave, onClose }: Props & { kind: MissionK
       {kind === 'shake' && <ShakeMission requiredShakes={totalShakes} onComplete={finished} />}
       {kind === 'steps' && <StepMission requiredSteps={totalSteps} onComplete={finished} />}
       {kind === 'squats' && <SquatsMission requiredSquats={totalSquats} onComplete={finished} />}
-      {kind === 'squats' && <SquatsMission requiredSquats={totalSquats} onComplete={finished} />}
-      {kind === 'squats' && <SquatsMission requiredSquats={totalSquats} onComplete={finished} />}
+      {kind === 'squat' && <ExerciseMission type="squat" target={totalSquats} onComplete={finished} />}
+      {kind === 'pushup' && <ExerciseMission type="pushup" target={totalSquats} onComplete={finished} />}
+      {kind === 'jumpingjack' && <ExerciseMission type="jumpingjack" target={totalSquats} onComplete={finished} />}
       {kind === 'qr' && <BarcodeMission targetBarcode={cfg.targetBarcode || ''} onComplete={finished} />}
       {kind === 'photo' && <PhotoMission registeredPlace={cfg.photoLocation || 'your morning spot'} registeredPhotos={cfg.photos} onComplete={finished} />}
       {kind === 'typing' && <TypingMission phrase={cfg.typingPhrase} requiredCount={cfg.count} difficulty={cfg.difficulty} onComplete={finished} />}

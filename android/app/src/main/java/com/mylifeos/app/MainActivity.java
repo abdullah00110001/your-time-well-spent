@@ -78,6 +78,7 @@ public class MainActivity extends BridgeActivity {
     try { registerPlugin(com.mylifeos.app.plugins.LifeLogPlugin.class); } catch (Throwable t) { Log.e("MainActivity", "LifeLogPlugin register failed", t); }
     try { registerPlugin(ShieldPlugin.class); } catch (Throwable t) { Log.e("MainActivity", "ShieldPlugin register failed", t); }
     try { registerPlugin(RiseAlarmPlugin.class); } catch (Throwable t) { Log.e("MainActivity", "RiseAlarmPlugin register failed", t); }
+    try { registerPlugin(com.mylifeos.app.plugins.ExerciseDetectorPlugin.class); } catch (Throwable t) { Log.e("MainActivity", "ExerciseDetectorPlugin register failed", t); }
     try { registerPlugin(PureShieldPlugin.class); } catch (Throwable t) { Log.e("MainActivity", "PureShieldPlugin register failed", t); }
     try { registerPlugin(BarcodeScannerPlugin.class); } catch (Throwable t) { Log.e("MainActivity", "BarcodeScannerPlugin register failed", t); }
     try { registerPlugin(NativeRingtonePickerPlugin.class); } catch (Throwable t) { Log.e("MainActivity", "NativeRingtonePickerPlugin register failed", t); }

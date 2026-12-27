@@ -106,6 +106,8 @@ dependencies {
     // ML Kit (free, no API key required)
     implementation 'com.google.mlkit:barcode-scanning:17.3.0'
     implementation 'com.google.mlkit:face-detection:16.1.7'
+    // MediaPipe Pose Landmarker (AI-only exercise detection)
+    implementation 'com.google.mediapipe:tasks-vision:0.10.14'
 
     // Local JVM unit tests (ContentMatcher normalization / word-boundary rules).
     // Robolectric is required because ContentMatcher touches android.text.TextUtils.

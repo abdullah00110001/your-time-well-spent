@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { motion, MotionConfig } from 'framer-motion';
 import { cn } from '@/lib/utils';
 
-export type MissionKind = 'math' | 'shake' | 'steps' | 'squats' | 'qr' | 'photo' | 'typing';
+export type MissionKind = 'math' | 'shake' | 'steps' | 'squats' | 'squat' | 'pushup' | 'jumpingjack' | 'qr' | 'photo' | 'typing';
 
 interface Props {
   kind: MissionKind;

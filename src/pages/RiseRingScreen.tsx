@@ -22,6 +22,7 @@ import { PhotoMission }   from '@/components/rise/missions/PhotoMission';
 import { TypingMission }  from '@/components/rise/missions/TypingMission';
 import { StepMission, requiredStepsFor } from '@/components/rise/missions/StepMission';
 import { SquatsMission, requiredSquatsFor } from '@/components/rise/missions/SquatsMission';
+import { ExerciseMission } from '@/components/rise/missions/ExerciseMission';
 import { Flame } from 'lucide-react';
 import { WakeStatusModal }      from '@/components/rise/WakeStatusModal';
 import { LocationPrivacySheet } from '@/components/rise/LocationPrivacySheet';
@@ -61,7 +62,7 @@ interface LocalAlarm {
 }
 
 const PER_PROBLEM_SECONDS: Record<string, number> = { easy: 120, medium: 60, hard: 30 };
-const VALID_MISSIONS = ['math', 'shake', 'qr', 'barcode', 'photo', 'typing', 'steps', 'squats'];
+const VALID_MISSIONS = ['math', 'shake', 'qr', 'barcode', 'photo', 'typing', 'steps', 'squats', 'squat', 'pushup', 'jumpingjack'];
 
 export default function RiseRingScreen() {
   const { id: rawId } = useParams<{ id: string }>();
@@ -484,7 +485,14 @@ export default function RiseRingScreen() {
             difficulty={cfg?.difficulty ?? 'easy'}
           />
         )}
-                {(missionType === 'squats' || missionType === 'squat') && (
+                {(missionType === 'pushup' || missionType === 'jumpingjack') && (
+          <ExerciseMission
+            type={missionType}
+            target={requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium')}
+            onComplete={handleMissionComplete}
+          />
+        )}
+        {(missionType === 'squats' || missionType === 'squat') && (
           <SquatsMission
             onComplete={handleMissionComplete}
             requiredSquats={requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium')}
