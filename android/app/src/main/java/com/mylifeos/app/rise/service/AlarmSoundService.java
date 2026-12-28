@@ -40,6 +40,11 @@ public class AlarmSoundService extends Service {
     private static final String KEY_SOUND_URI  = "rise_sound_uri";
 
     public static volatile boolean isRunning = false;
+        activeInstance = null;
+        duckFactor = 1.0f;
+    private static volatile AlarmSoundService activeInstance = null;
+    private volatile float duckFactor = 1.0f;
+    private volatile float baseVolume = 1.0f;
 
     private MediaPlayer           mediaPlayer;
     private PowerManager.WakeLock wakeLock;
@@ -111,6 +116,7 @@ public class AlarmSoundService extends Service {
 
         AlarmRecoveryReceiver.schedule(this);
 
+        activeInstance = this;
         isRunning = true;
         Log.d(TAG, "✅ Service fully started");
         return START_STICKY;
@@ -185,6 +191,7 @@ public class AlarmSoundService extends Service {
         startVibration();
         scheduleAutoStop();
 
+        activeInstance = this;
         isRunning = true;
     }
 
@@ -321,12 +328,14 @@ public class AlarmSoundService extends Service {
                 }
                 if (ramp) {
                     float start = AlarmSettingsPreferences.RAMP_START_FRACTION;
-                    mp.setVolume(start, start);
+                    baseVolume = start;
+                    mp.setVolume(start * duckFactor, start * duckFactor);
                     mp.start();
                     startCrescendo(mp);
                     Log.d(TAG, "🔊 Sound playing — RAMP mode");
                 } else {
-                    mp.setVolume(1.0f, 1.0f);
+                    baseVolume = 1.0f;
+                    mp.setVolume(duckFactor, duckFactor);
                     mp.start();
                     Log.d(TAG, "🔊 Sound playing — normal");
                 }
@@ -369,7 +378,8 @@ public class AlarmSoundService extends Service {
             public void run() {
                 if (mp == null || !isRunning) return;
                 vol[0] = Math.min(1.0f, vol[0] + increment);
-                try { mp.setVolume(vol[0], vol[0]); } catch (Exception ignored) {}
+                baseVolume = vol[0];
+                try { mp.setVolume(vol[0] * duckFactor, vol[0] * duckFactor); } catch (Exception ignored) {}
                 if (vol[0] < 1.0f) {
                     crescendoHandler.postDelayed(this, INTERVAL);
                 } else {
@@ -516,6 +526,25 @@ public class AlarmSoundService extends Service {
     // ──────────────────────────────────────────
     // 🛑 STATIC STOP
     // ──────────────────────────────────────────
+    
+    public static void setDuckLevel(float multiplier) {
+        AlarmSoundService inst = activeInstance;
+        if (inst == null || !isRunning) return;
+        float clamped = Math.max(0.05f, Math.min(1.0f, multiplier));
+        inst.duckFactor = clamped;
+        MediaPlayer mp = inst.mediaPlayer;
+        if (mp != null) {
+            try {
+                float v = Math.max(0.0f, Math.min(1.0f, inst.baseVolume * clamped));
+                mp.setVolume(v, v);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static void resetDuck() {
+        setDuckLevel(1.0f);
+    }
+
     public static void stop(Context context) {
         context.stopService(new Intent(context, AlarmSoundService.class));
         Log.d(TAG, "Static stop called");

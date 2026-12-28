@@ -2,24 +2,28 @@ package com.mylifeos.app.exercise;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Matrix;
-import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
-import android.util.TypedValue;
+import android.util.Size;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.camera.core.Camera;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
@@ -34,12 +38,15 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder;
 import com.google.mediapipe.framework.image.MPImage;
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark;
 import com.google.mediapipe.tasks.core.BaseOptions;
+import com.google.mediapipe.tasks.core.Delegate;
 import com.google.mediapipe.tasks.vision.core.RunningMode;
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker;
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult;
+import com.mylifeos.app.rise.service.AlarmSoundService;
 
 import java.io.InputStream;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -49,13 +56,18 @@ public class ExerciseDetector {
     public static final String MODEL_ASSET = "pose_landmarker_lite.task";
     private static final long MIN_REP_MS = 300L;
     private static final long COUNT_THROTTLE_MS = 180L;
-    private static final long STALE_PROCESSING_MS = 1500L;
+    private static final long IDLE_RAMP_BACK_MS = 10_000L;
+    private static final float ACTIVE_DUCK = 0.30f;
+    private static final float SPEAK_DUCK = 0.10f;
 
     public interface Listener {
         void onPoseReady();
         void onCount(int count);
         void onFormError(String error);
-        void onComplete(int count, long durationMs);
+        void onComplete(int count, long durationMs, int formScore);
+        void onCountdown(int secondsLeft);
+        void onLowLight(boolean isLow);
+        void onPhase(String phase);
         void onError(String code, String message);
     }
 
@@ -72,40 +84,110 @@ public class ExerciseDetector {
 
     private ExecutorService inferenceExecutor;
     private ProcessCameraProvider cameraProvider;
+    private Camera boundCamera;
     private PoseLandmarker poseLandmarker;
-    private FrameLayout overlayContainer;
+    private FrameLayout previewContainer;
     private PreviewView previewView;
-    private PoseOverlayView poseOverlayView;
+    private PoseOverlayView overlayView;
+    private TextToSpeech tts;
+    private ToneGenerator toneGen;
+    private Vibrator vibrator;
 
     private volatile boolean running = false;
     private volatile boolean useFrontCamera = true;
-    private volatile long lastFrameSentMs = 0L;
-    private volatile long lastTimestampMs = 0L;
-    private volatile int lastInputW = 1;
-    private volatile int lastInputH = 1;
-    private volatile long lastWarningUntilMs = 0L;
+    private volatile boolean torchOn = false;
+    private volatile boolean voiceEnabled = true;
+    private volatile boolean countdownStarted = false;
+    private volatile boolean countdownDone = false;
+    private volatile long lastBrightnessCheckMs = 0L;
+    private volatile int frameLeft = -1, frameTop = -1, frameW = -1, frameH = -1;
+
+    private final Runnable idleWatcher = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) return;
+            long idle = System.currentTimeMillis() - state.getLastActivityMs();
+            if (idle >= IDLE_RAMP_BACK_MS) {
+                AlarmSoundService.setDuckLevel(1.0f);
+            } else {
+                AlarmSoundService.setDuckLevel(ACTIVE_DUCK);
+            }
+            mainHandler.postDelayed(this, 1000L);
+        }
+    };
 
     public ExerciseDetector(Context context, Activity activity, LifecycleOwner lifecycleOwner, Listener listener) {
         this.context = context.getApplicationContext();
         this.activity = activity;
         this.lifecycleOwner = lifecycleOwner;
         this.listener = listener;
+        this.vibrator = (Vibrator) this.context.getSystemService(Context.VIBRATOR_SERVICE);
+        initTts();
     }
 
-    /** Works for both uncompressed (openFd) and compressed (open) APK assets. */
-    public boolean isModelAssetPresent() {
-        try (AssetFileDescriptor afd = context.getAssets().openFd(MODEL_ASSET)) {
-            if (afd != null && afd.getLength() > 0) return true;
-        } catch (Throwable ignored) {
-            // Asset may be compressed inside APK; verify via InputStream below.
-        }
-        try (InputStream is = context.getAssets().open(MODEL_ASSET)) {
-            byte[] buf = new byte[16];
-            return is != null && is.read(buf) > 0;
+    private void initTts() {
+        try {
+            tts = new TextToSpeech(context, status -> {
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    tts.setLanguage(Locale.US);
+                    tts.setSpeechRate(1.12f);
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String utteranceId) {
+                            AlarmSoundService.setDuckLevel(SPEAK_DUCK);
+                        }
+                        @Override public void onDone(String utteranceId) {
+                            if (running) AlarmSoundService.setDuckLevel(ACTIVE_DUCK);
+                        }
+                        @Override public void onError(String utteranceId) {
+                            if (running) AlarmSoundService.setDuckLevel(ACTIVE_DUCK);
+                        }
+                    });
+                }
+            });
+            toneGen = new ToneGenerator(AudioManager.STREAM_ALARM, 65);
         } catch (Throwable t) {
-            Log.e(TAG, "Model asset not accessible: " + MODEL_ASSET, t);
+            Log.w(TAG, "TTS/Tone init warning", t);
+        }
+    }
+
+    public boolean isModelAssetPresent() {
+        try (InputStream is = context.getAssets().open(MODEL_ASSET)) {
+            return is != null;
+        } catch (Throwable t) {
             return false;
         }
+    }
+
+    public void setPreviewBounds(int leftPx, int topPx, int widthPx, int heightPx) {
+        this.frameLeft = leftPx;
+        this.frameTop = topPx;
+        this.frameW = widthPx;
+        this.frameH = heightPx;
+        mainHandler.post(this::applyPreviewBounds);
+    }
+
+    public void setVoiceEnabled(boolean enabled) {
+        this.voiceEnabled = enabled;
+    }
+
+    public void flipCamera() {
+        if (!running) return;
+        useFrontCamera = !useFrontCamera;
+        torchOn = false;
+        mainHandler.post(this::bindCamera);
+    }
+
+    public boolean setTorch(boolean on) {
+        torchOn = on && !useFrontCamera;
+        try {
+            if (boundCamera != null && boundCamera.getCameraInfo().hasFlashUnit()) {
+                boundCamera.getCameraControl().enableTorch(torchOn);
+                return torchOn;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Torch toggle failed", t);
+        }
+        return false;
     }
 
     public void start(String type, int target) {
@@ -121,10 +203,18 @@ public class ExerciseDetector {
         pushupAnalyzer.reset();
         squatAnalyzer.reset();
         jumpingJackAnalyzer.reset();
-        lastFrameSentMs = 0L;
-        lastWarningUntilMs = 0L;
-        isProcessing.set(false);
+        countdownStarted = false;
+        countdownDone = false;
         running = true;
+
+        // Duck alarm while user actively starts the exercise
+        AlarmSoundService.setDuckLevel(ACTIVE_DUCK);
+        mainHandler.postDelayed(idleWatcher, 1000L);
+
+        mainHandler.post(() -> {
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            attachPreviewCard();
+        });
 
         inferenceExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "ExerciseDetector-Inference");
@@ -133,111 +223,100 @@ public class ExerciseDetector {
         });
 
         try {
-            BaseOptions baseOptions = BaseOptions.builder()
-                .setModelAssetPath(MODEL_ASSET)
-                .build();
-
-            PoseLandmarker.PoseLandmarkerOptions options = PoseLandmarker.PoseLandmarkerOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.LIVE_STREAM)
-                .setMinPoseDetectionConfidence(0.45f)
-                .setMinPosePresenceConfidence(0.45f)
-                .setMinTrackingConfidence(0.45f)
-                .setResultListener(this::handlePoseResult)
-                .setErrorListener(error -> {
-                    isProcessing.set(false);
-                    Log.e(TAG, "PoseLandmarker runtime error", error);
-                    listener.onError("DETECTOR_ERROR", error.getMessage() != null ? error.getMessage() : "Detector error");
-                })
-                .build();
-
-            poseLandmarker = PoseLandmarker.createFromOptions(context, options);
-            attachPreviewOverlay();
-            bindCamera();
-        } catch (Throwable t) {
-            Log.e(TAG, "Failed to initialize ExerciseDetector", t);
-            stop();
-            listener.onError("INIT_FAILED", t.getMessage() != null ? t.getMessage() : "Init failed");
-        }
-    }
-
-    private int dp(float val) {
-        return Math.round(TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, val, activity.getResources().getDisplayMetrics()
-        ));
-    }
-
-    private void attachPreviewOverlay() {
-        mainHandler.post(() -> {
-            if (!running || activity == null) return;
-            detachPreviewOverlayImmediate();
-
-            ViewGroup root = activity.findViewById(android.R.id.content);
-            if (root == null) return;
-
-            final float cornerPx = dp(24);
-            FrameLayout container = new FrameLayout(activity);
-            container.setClickable(false);
-            container.setFocusable(false);
-            container.setElevation(dp(12));
-            container.setClipToOutline(true);
-            container.setOutlineProvider(new ViewOutlineProvider() {
-                @Override
-                public void getOutline(View view, Outline outline) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerPx);
-                }
-            });
-
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#0B1120"));
-            bg.setCornerRadius(cornerPx);
-            bg.setStroke(dp(2), Color.parseColor("#38BDF8"));
-            container.setBackground(bg);
-
-            PreviewView pv = new PreviewView(activity);
-            pv.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
-            pv.setScaleType(PreviewView.ScaleType.FILL_CENTER);
-            pv.setClickable(false);
-            pv.setFocusable(false);
-
-            PoseOverlayView ov = new PoseOverlayView(activity);
-
-            container.addView(pv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-            container.addView(ov, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            ));
-
-            // Keep top header / counter & bottom form hint / Skip button fully clickable in React
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            );
-            lp.gravity = Gravity.CENTER;
-            lp.topMargin = dp(175);
-            lp.bottomMargin = dp(125);
-            lp.leftMargin = dp(16);
-            lp.rightMargin = dp(16);
-
-            root.addView(container, lp);
-            overlayContainer = container;
-            previewView = pv;
-            poseOverlayView = ov;
-        });
-    }
-
-    private void detachPreviewOverlayImmediate() {
-        try {
-            if (overlayContainer != null && overlayContainer.getParent() instanceof ViewGroup) {
-                ((ViewGroup) overlayContainer.getParent()).removeView(overlayContainer);
+            poseLandmarker = createLandmarker(true);
+        } catch (Throwable gpuErr) {
+            Log.w(TAG, "GPU delegate failed, falling back to CPU", gpuErr);
+            try {
+                poseLandmarker = createLandmarker(false);
+            } catch (Throwable cpuErr) {
+                Log.e(TAG, "Failed to initialize PoseLandmarker", cpuErr);
+                stop();
+                listener.onError("INIT_FAILED", cpuErr.getMessage() != null ? cpuErr.getMessage() : "Init failed");
+                return;
             }
-        } catch (Throwable ignored) {}
-        overlayContainer = null;
-        previewView = null;
-        poseOverlayView = null;
+        }
+
+        bindCamera();
+    }
+
+    private PoseLandmarker createLandmarker(boolean tryGpu) {
+        BaseOptions.Builder baseBuilder = BaseOptions.builder().setModelAssetPath(MODEL_ASSET);
+        baseBuilder.setDelegate(tryGpu ? Delegate.GPU : Delegate.CPU);
+
+        PoseLandmarker.PoseLandmarkerOptions options = PoseLandmarker.PoseLandmarkerOptions.builder()
+            .setBaseOptions(baseBuilder.build())
+            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setMinPoseDetectionConfidence(0.5f)
+            .setMinPosePresenceConfidence(0.5f)
+            .setMinTrackingConfidence(0.5f)
+            .setResultListener(this::handlePoseResult)
+            .setErrorListener(error -> {
+                isProcessing.set(false);
+                Log.e(TAG, "PoseLandmarker runtime error", error);
+                listener.onError("DETECTOR_ERROR", error.getMessage());
+            })
+            .build();
+        return PoseLandmarker.createFromOptions(context, options);
+    }
+
+    private void attachPreviewCard() {
+        removePreviewCard();
+        float d = context.getResources().getDisplayMetrics().density;
+
+        previewContainer = new FrameLayout(activity);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#0F172A"));
+        bg.setCornerRadius(20f * d);
+        previewContainer.setBackground(bg);
+        previewContainer.setClipToOutline(true);
+
+        previewView = new PreviewView(activity);
+        previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);
+        previewContainer.addView(previewView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        overlayView = new PoseOverlayView(activity);
+        previewContainer.addView(overlayView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ViewGroup root = activity.findViewById(android.R.id.content);
+        root.addView(previewContainer, buildPreviewLayoutParams(d));
+        applyPreviewBounds();
+    }
+
+    private FrameLayout.LayoutParams buildPreviewLayoutParams(float d) {
+        if (frameW > 0 && frameH > 0) {
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(frameW, frameH);
+            lp.leftMargin = Math.max(0, frameLeft);
+            lp.topMargin = Math.max(0, frameTop);
+            return lp;
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.leftMargin = Math.round(18f * d);
+        lp.rightMargin = Math.round(18f * d);
+        lp.topMargin = Math.round(168f * d);
+        lp.bottomMargin = Math.round(140f * d);
+        lp.gravity = Gravity.CENTER;
+        return lp;
+    }
+
+    private void applyPreviewBounds() {
+        if (previewContainer == null) return;
+        float d = context.getResources().getDisplayMetrics().density;
+        previewContainer.setLayoutParams(buildPreviewLayoutParams(d));
+    }
+
+    private void removePreviewCard() {
+        if (previewContainer != null) {
+            try {
+                ViewGroup parent = (ViewGroup) previewContainer.getParent();
+                if (parent != null) parent.removeView(previewContainer);
+            } catch (Throwable ignored) {}
+            previewContainer = null;
+            previewView = null;
+            overlayView = null;
+        }
     }
 
     private void bindCamera() {
@@ -248,30 +327,34 @@ public class ExerciseDetector {
                 cameraProvider = future.get();
                 cameraProvider.unbindAll();
 
-                CameraSelector selector = CameraSelector.DEFAULT_FRONT_CAMERA;
-                if (cameraProvider.hasCamera(selector)) {
-                    useFrontCamera = true;
-                } else {
-                    selector = CameraSelector.DEFAULT_BACK_CAMERA;
-                    useFrontCamera = false;
-                }
-
-                ImageAnalysis analysis = new ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                Preview preview = new Preview.Builder()
+                    .setTargetResolution(new Size(480, 640))
                     .build();
-                analysis.setAnalyzer(inferenceExecutor, this::processFrame);
-
-                Preview preview = null;
                 if (previewView != null) {
-                    preview = new Preview.Builder().build();
                     preview.setSurfaceProvider(previewView.getSurfaceProvider());
                 }
 
-                if (preview != null) {
-                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis);
-                } else {
-                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, analysis);
+                ImageAnalysis analysis = new ImageAnalysis.Builder()
+                    .setTargetResolution(new Size(480, 640))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .build();
+
+                analysis.setAnalyzer(inferenceExecutor, this::processFrame);
+
+                CameraSelector selector = useFrontCamera
+                    ? CameraSelector.DEFAULT_FRONT_CAMERA
+                    : CameraSelector.DEFAULT_BACK_CAMERA;
+                if (!cameraProvider.hasCamera(selector)) {
+                    selector = useFrontCamera
+                        ? CameraSelector.DEFAULT_BACK_CAMERA
+                        : CameraSelector.DEFAULT_FRONT_CAMERA;
+                    useFrontCamera = (selector == CameraSelector.DEFAULT_FRONT_CAMERA);
+                }
+
+                boundCamera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis);
+                if (torchOn && !useFrontCamera && boundCamera.getCameraInfo().hasFlashUnit()) {
+                    boundCamera.getCameraControl().enableTorch(true);
                 }
             } catch (Throwable t) {
                 Log.e(TAG, "Camera bind failed", t);
@@ -282,42 +365,21 @@ public class ExerciseDetector {
     }
 
     private void processFrame(@NonNull ImageProxy imageProxy) {
-        long now = SystemClock.uptimeMillis();
-        if (!running || poseLandmarker == null) {
+        if (!running || poseLandmarker == null || !isProcessing.compareAndSet(false, true)) {
             imageProxy.close();
             return;
         }
-        // Prevent permanent stall if MediaPipe callback is delayed
-        if (isProcessing.get() && (now - lastFrameSentMs) > STALE_PROCESSING_MS) {
-            isProcessing.set(false);
-        }
-        if (!isProcessing.compareAndSet(false, true)) {
-            imageProxy.close();
-            return;
-        }
-
         try {
-            Bitmap raw = imageProxy.toBitmap();
-            int rotation = imageProxy.getImageInfo().getRotationDegrees();
-            Matrix matrix = new Matrix();
-            if (rotation != 0) {
-                matrix.postRotate(rotation);
+            Bitmap bitmap = imageProxy.toBitmap();
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastBrightnessCheckMs > 1200L) {
+                lastBrightnessCheckMs = nowMs;
+                boolean low = isFrameDark(bitmap);
+                if (overlayView != null) overlayView.setLowLight(low);
+                listener.onLowLight(low);
             }
-            if (useFrontCamera) {
-                matrix.postScale(-1f, 1f);
-            }
-            Bitmap oriented = (rotation != 0 || useFrontCamera)
-                ? Bitmap.createBitmap(raw, 0, 0, raw.getWidth(), raw.getHeight(), matrix, true)
-                : raw;
-
-            lastInputW = oriented.getWidth();
-            lastInputH = oriented.getHeight();
-            long ts = Math.max(lastTimestampMs + 1L, now);
-            lastTimestampMs = ts;
-            lastFrameSentMs = now;
-
-            MPImage mpImage = new BitmapImageBuilder(oriented).build();
-            poseLandmarker.detectAsync(mpImage, ts);
+            MPImage mpImage = new BitmapImageBuilder(bitmap).build();
+            poseLandmarker.detectAsync(mpImage, SystemClock.uptimeMillis());
         } catch (Throwable t) {
             isProcessing.set(false);
             Log.w(TAG, "Frame processing failed", t);
@@ -326,40 +388,98 @@ public class ExerciseDetector {
         }
     }
 
+    private boolean isFrameDark(Bitmap bmp) {
+        if (bmp == null) return false;
+        int stepX = Math.max(1, bmp.getWidth() / 16);
+        int stepY = Math.max(1, bmp.getHeight() / 16);
+        long sum = 0;
+        int n = 0;
+        for (int y = 0; y < bmp.getHeight(); y += stepY) {
+            for (int x = 0; x < bmp.getWidth(); x += stepX) {
+                int p = bmp.getPixel(x, y);
+                int lum = (int) (0.299 * Color.red(p) + 0.587 * Color.green(p) + 0.114 * Color.blue(p));
+                sum += lum;
+                n++;
+            }
+        }
+        return n > 0 && (sum / n) < 42;
+    }
+
     private void handlePoseResult(PoseLandmarkerResult result, MPImage input) {
         isProcessing.set(false);
         if (!running || result == null || result.landmarks() == null || result.landmarks().isEmpty()) {
-            if (poseOverlayView != null) poseOverlayView.clearPose();
+            if (overlayView != null) overlayView.setLandmarks(null, useFrontCamera);
             return;
-        }
-        if (state.markPoseReadyIfFirst()) {
-            listener.onPoseReady();
         }
 
         List<NormalizedLandmark> lm = result.landmarks().get(0);
-        long nowMs = System.currentTimeMillis();
-        boolean warning = nowMs < lastWarningUntilMs;
+        if (overlayView != null) overlayView.setLandmarks(lm, useFrontCamera);
 
-        if (poseOverlayView != null) {
-            poseOverlayView.updatePose(lm, lastInputW, lastInputH, warning);
+        if (state.markPoseReadyIfFirst()) {
+            listener.onPoseReady();
+            startCountdownIfNeeded();
         }
 
+        if (!countdownDone) return;
+
+        long nowMs = System.currentTimeMillis();
         String type = state.getExerciseType();
+
         if ("pushup".equals(type)) {
             pushupAnalyzer.analyze(lm, nowMs, new PushupAnalyzer.Callback() {
                 @Override public void onRep(long ts) { handleRep(ts); }
                 @Override public void onFormError(String err) { handleFormError(err); }
+                @Override public void onMetrics(double angle, String phase, int jointIdx) {
+                    updateMetrics(angle, phase, jointIdx);
+                }
             });
         } else if ("squat".equals(type) || "squats".equals(type)) {
             squatAnalyzer.analyze(lm, nowMs, new SquatAnalyzer.Callback() {
                 @Override public void onRep(long ts) { handleRep(ts); }
                 @Override public void onFormError(String err) { handleFormError(err); }
+                @Override public void onMetrics(double angle, String phase, int jointIdx) {
+                    updateMetrics(angle, phase, jointIdx);
+                }
             });
         } else if ("jumpingjack".equals(type) || "jumping_jack".equals(type)) {
             jumpingJackAnalyzer.analyze(lm, nowMs, new JumpingJackAnalyzer.Callback() {
                 @Override public void onRep(long ts) { handleRep(ts); }
                 @Override public void onFormError(String err) { handleFormError(err); }
+                @Override public void onMetrics(double angle, String phase, int jointIdx) {
+                    updateMetrics(angle, phase, jointIdx);
+                }
             });
+        }
+    }
+
+    private void startCountdownIfNeeded() {
+        if (countdownStarted) return;
+        countdownStarted = true;
+        int[] secs = {3, 2, 1};
+        for (int i = 0; i < secs.length; i++) {
+            final int val = secs[i];
+            mainHandler.postDelayed(() -> {
+                if (!running) return;
+                if (overlayView != null) overlayView.setCountdown(val);
+                listener.onCountdown(val);
+                speakOrBeep(String.valueOf(val));
+            }, i * 850L);
+        }
+        mainHandler.postDelayed(() -> {
+            if (!running) return;
+            countdownDone = true;
+            state.markActivity(System.currentTimeMillis());
+            if (overlayView != null) overlayView.setCountdown(0);
+            listener.onCountdown(0);
+            speakOrBeep("Go!");
+        }, 3 * 850L);
+    }
+
+    private void updateMetrics(double angle, String phase, int jointIdx) {
+        if (overlayView != null) overlayView.setMetrics(jointIdx, angle, phase);
+        if (!phase.equals(state.getPhase())) {
+            state.setPhase(phase);
+            listener.onPhase(phase);
         }
     }
 
@@ -369,39 +489,103 @@ public class ExerciseDetector {
             if (!state.isCompleted()) handleFormError("too_fast");
             return;
         }
-        if (poseOverlayView != null) {
-            poseOverlayView.triggerRepFlash();
+        AlarmSoundService.setDuckLevel(ACTIVE_DUCK);
+        if (overlayView != null) overlayView.flashRep();
+        vibrate(45L);
+
+        int current = state.getCount();
+        int remaining = Math.max(0, state.getTarget() - current);
+        if (remaining == 0) {
+            speakOrBeep("Done! Great job!");
+        } else if (remaining <= 3) {
+            speakOrBeep(current + ". " + remaining + " left");
+        } else {
+            speakOrBeep(String.valueOf(current));
         }
+
         if (state.shouldEmitCount(nowMs, COUNT_THROTTLE_MS)) {
-            listener.onCount(state.getCount());
+            listener.onCount(current);
         }
         if (state.isCompleted()) {
             int finalCount = state.getCount();
             long durationMs = state.getDurationMs();
-            listener.onComplete(finalCount, durationMs);
-            mainHandler.post(this::stop);
+            int formScore = state.getFormScorePct();
+            vibratePattern();
+            listener.onComplete(finalCount, durationMs, formScore);
+            mainHandler.postDelayed(this::stop, 350L);
         }
     }
 
     private void handleFormError(String error) {
-        lastWarningUntilMs = System.currentTimeMillis() + 1400L;
         state.setFormError(error);
+        if (overlayView != null) overlayView.flashError();
+        vibrate(25L);
         listener.onFormError(error);
+    }
+
+    private void speakOrBeep(String text) {
+        if (!voiceEnabled) {
+            try { if (toneGen != null) toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 80); } catch (Throwable ignored) {}
+            return;
+        }
+        try {
+            if (tts != null) {
+                AlarmSoundService.setDuckLevel(SPEAK_DUCK);
+                tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ex_" + SystemClock.uptimeMillis());
+                return;
+            }
+        } catch (Throwable ignored) {}
+        try { if (toneGen != null) toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 80); } catch (Throwable ignored) {}
+    }
+
+    private void vibrate(long ms) {
+        try {
+            if (vibrator == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                //noinspection deprecation
+                vibrator.vibrate(ms);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void vibratePattern() {
+        try {
+            if (vibrator == null) return;
+            long[] p = {0, 80, 70, 140};
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(p, -1));
+            } else {
+                //noinspection deprecation
+                vibrator.vibrate(p, -1);
+            }
+        } catch (Throwable ignored) {}
     }
 
     public void stop() {
         running = false;
+        mainHandler.removeCallbacksAndMessages(null);
+        AlarmSoundService.resetDuck();
+
         mainHandler.post(() -> {
-            detachPreviewOverlayImmediate();
             try {
+                activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (boundCamera != null && torchOn) {
+                    boundCamera.getCameraControl().enableTorch(false);
+                }
+                torchOn = false;
+                boundCamera = null;
                 if (cameraProvider != null) {
                     cameraProvider.unbindAll();
                     cameraProvider = null;
                 }
+                removePreviewCard();
             } catch (Throwable t) {
-                Log.w(TAG, "Error unbinding camera", t);
+                Log.w(TAG, "Error stopping camera", t);
             }
         });
+
         try {
             if (poseLandmarker != null) {
                 poseLandmarker.close();
@@ -410,11 +594,18 @@ public class ExerciseDetector {
         } catch (Throwable t) {
             Log.w(TAG, "Error closing poseLandmarker", t);
         }
+
         if (inferenceExecutor != null) {
             inferenceExecutor.shutdownNow();
             inferenceExecutor = null;
         }
         isProcessing.set(false);
         state.reset();
+    }
+
+    public void release() {
+        stop();
+        try { if (tts != null) { tts.stop(); tts.shutdown(); tts = null; } } catch (Throwable ignored) {}
+        try { if (toneGen != null) { toneGen.release(); toneGen = null; } } catch (Throwable ignored) {}
     }
 }

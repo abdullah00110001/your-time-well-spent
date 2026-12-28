@@ -6,10 +6,17 @@ export type ExerciseFormError = 'hip_sag' | 'too_fast' | 'pose_lost' | 'lean_for
 export interface ExerciseDetectorPluginType {
   startExercise(options: { type: ExerciseType; target: number }): Promise<{ started: boolean; type: string; target: number }>;
   stopExercise(): Promise<void>;
+  flipCamera(): Promise<void>;
+  setTorch(options: { on: boolean }): Promise<{ on: boolean }>;
+  setVoiceEnabled(options: { enabled: boolean }): Promise<void>;
+  setPreviewBounds(options: { x: number; y: number; width: number; height: number }): Promise<void>;
   addListener(eventName: 'onCount', cb: (data: { count: number }) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'onFormError', cb: (data: { error: ExerciseFormError; message?: string }) => void): Promise<PluginListenerHandle>;
   addListener(eventName: 'onPoseReady', cb: () => void): Promise<PluginListenerHandle>;
-  addListener(eventName: 'onComplete', cb: (data: { count: number; durationMs: number }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'onComplete', cb: (data: { count: number; durationMs: number; formScore?: number }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'onCountdown', cb: (data: { secondsLeft: number }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'onLowLight', cb: (data: { isLow: boolean }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'onPhase', cb: (data: { phase: string }) => void): Promise<PluginListenerHandle>;
 }
 
 const ExerciseDetector = registerPlugin<ExerciseDetectorPluginType>('ExerciseDetectorPlugin');
@@ -30,11 +37,30 @@ export async function startExercise(type: ExerciseType, target: number): Promise
 
 export async function stopExercise(): Promise<void> {
   if (!isNative) return;
+  try { await ExerciseDetector.stopExercise(); } catch { /* noop */ }
+}
+
+export async function flipExerciseCamera(): Promise<void> {
+  if (!isNative) return;
+  try { await ExerciseDetector.flipCamera(); } catch { /* noop */ }
+}
+
+export async function setExerciseTorch(on: boolean): Promise<boolean> {
+  if (!isNative) return false;
   try {
-    await ExerciseDetector.stopExercise();
-  } catch {
-    /* noop */
-  }
+    const res = await ExerciseDetector.setTorch({ on });
+    return Boolean(res?.on);
+  } catch { return false; }
+}
+
+export async function setExerciseVoiceEnabled(enabled: boolean): Promise<void> {
+  if (!isNative) return;
+  try { await ExerciseDetector.setVoiceEnabled({ enabled }); } catch { /* noop */ }
+}
+
+export async function setExercisePreviewBounds(rect: { x: number; y: number; width: number; height: number }): Promise<void> {
+  if (!isNative) return;
+  try { await ExerciseDetector.setPreviewBounds(rect); } catch { /* noop */ }
 }
 
 export async function onExerciseCount(cb: (count: number) => void): Promise<() => void> {
@@ -55,8 +81,26 @@ export async function onExercisePoseReady(cb: () => void): Promise<() => void> {
   return () => { void h.remove(); };
 }
 
-export async function onExerciseComplete(cb: (data: { count: number; durationMs: number }) => void): Promise<() => void> {
+export async function onExerciseComplete(cb: (data: { count: number; durationMs: number; formScore?: number }) => void): Promise<() => void> {
   if (!isNative) return () => {};
   const h = await ExerciseDetector.addListener('onComplete', (d) => cb(d));
+  return () => { void h.remove(); };
+}
+
+export async function onExerciseCountdown(cb: (secondsLeft: number) => void): Promise<() => void> {
+  if (!isNative) return () => {};
+  const h = await ExerciseDetector.addListener('onCountdown', (d) => cb(d.secondsLeft));
+  return () => { void h.remove(); };
+}
+
+export async function onExerciseLowLight(cb: (isLow: boolean) => void): Promise<() => void> {
+  if (!isNative) return () => {};
+  const h = await ExerciseDetector.addListener('onLowLight', (d) => cb(d.isLow));
+  return () => { void h.remove(); };
+}
+
+export async function onExercisePhase(cb: (phase: string) => void): Promise<() => void> {
+  if (!isNative) return () => {};
+  const h = await ExerciseDetector.addListener('onPhase', (d) => cb(d.phase));
   return () => { void h.remove(); };
 }

@@ -6,21 +6,30 @@ import java.util.List;
 public class PushupAnalyzer {
     private static final float MIN_VIS = 0.5f;
     private static final long POSE_LOST_MS = 1000L;
+    private static final long MIN_DOWN_HOLD_MS = 150L;
     private static final double DOWN_ANGLE = 95.0;
-    private static final double UP_ANGLE = 155.0;
+    private static final double UP_ANGLE = 158.0;
     private static final double HIP_DEVIATION_MAX = 0.15;
+    private static final double EMA_ALPHA = 0.35;
 
     private boolean isDown = false;
+    private boolean hasSmooth = false;
+    private double smoothAngle = 180.0;
+    private long downSinceMs = 0L;
     private long lowConfSinceMs = 0L;
     private long lastErrorMs = 0L;
 
     public interface Callback {
         void onRep(long nowMs);
         void onFormError(String error);
+        void onMetrics(double angleDeg, String phase, int jointIndex);
     }
 
     public void reset() {
         isDown = false;
+        hasSmooth = false;
+        smoothAngle = 180.0;
+        downSinceMs = 0L;
         lowConfSinceMs = 0L;
         lastErrorMs = 0L;
     }
@@ -28,15 +37,15 @@ public class PushupAnalyzer {
     public void analyze(List<NormalizedLandmark> lm, long nowMs, Callback cb) {
         if (lm == null || lm.size() < 29) return;
 
-        int sIdx = avgVis(lm, PoseKeypointConstants.LEFT_SHOULDER, PoseKeypointConstants.LEFT_ELBOW, PoseKeypointConstants.LEFT_WRIST)
-            >= avgVis(lm, PoseKeypointConstants.RIGHT_SHOULDER, PoseKeypointConstants.RIGHT_ELBOW, PoseKeypointConstants.RIGHT_WRIST)
-            ? 0 : 1;
+        boolean useLeft = avgVis(lm, PoseKeypointConstants.LEFT_SHOULDER, PoseKeypointConstants.LEFT_ELBOW, PoseKeypointConstants.LEFT_WRIST)
+            >= avgVis(lm, PoseKeypointConstants.RIGHT_SHOULDER, PoseKeypointConstants.RIGHT_ELBOW, PoseKeypointConstants.RIGHT_WRIST);
 
-        NormalizedLandmark sh = lm.get(sIdx == 0 ? PoseKeypointConstants.LEFT_SHOULDER : PoseKeypointConstants.RIGHT_SHOULDER);
-        NormalizedLandmark el = lm.get(sIdx == 0 ? PoseKeypointConstants.LEFT_ELBOW : PoseKeypointConstants.RIGHT_ELBOW);
-        NormalizedLandmark wr = lm.get(sIdx == 0 ? PoseKeypointConstants.LEFT_WRIST : PoseKeypointConstants.RIGHT_WRIST);
-        NormalizedLandmark hip = lm.get(sIdx == 0 ? PoseKeypointConstants.LEFT_HIP : PoseKeypointConstants.RIGHT_HIP);
-        NormalizedLandmark ank = lm.get(sIdx == 0 ? PoseKeypointConstants.LEFT_ANKLE : PoseKeypointConstants.RIGHT_ANKLE);
+        int elIdx = useLeft ? PoseKeypointConstants.LEFT_ELBOW : PoseKeypointConstants.RIGHT_ELBOW;
+        NormalizedLandmark sh = lm.get(useLeft ? PoseKeypointConstants.LEFT_SHOULDER : PoseKeypointConstants.RIGHT_SHOULDER);
+        NormalizedLandmark el = lm.get(elIdx);
+        NormalizedLandmark wr = lm.get(useLeft ? PoseKeypointConstants.LEFT_WRIST : PoseKeypointConstants.RIGHT_WRIST);
+        NormalizedLandmark hip = lm.get(useLeft ? PoseKeypointConstants.LEFT_HIP : PoseKeypointConstants.RIGHT_HIP);
+        NormalizedLandmark ank = lm.get(useLeft ? PoseKeypointConstants.LEFT_ANKLE : PoseKeypointConstants.RIGHT_ANKLE);
 
         if (minVis(sh, el, wr, hip, ank) < MIN_VIS) {
             if (lowConfSinceMs == 0L) lowConfSinceMs = nowMs;
@@ -45,7 +54,6 @@ public class PushupAnalyzer {
         }
         lowConfSinceMs = 0L;
 
-        // Hip sag / pike check relative to shoulder-ankle line
         double dx = ank.x() - sh.x();
         if (Math.abs(dx) > 0.05) {
             double t = (hip.x() - sh.x()) / dx;
@@ -55,13 +63,22 @@ public class PushupAnalyzer {
             }
         }
 
-        double elbowAngle = angleDeg(sh.x(), sh.y(), el.x(), el.y(), wr.x(), wr.y());
-        if (!isDown && elbowAngle < DOWN_ANGLE) {
-            isDown = true;
-        } else if (isDown && elbowAngle > UP_ANGLE) {
+        double rawAngle = angleDeg(sh.x(), sh.y(), el.x(), el.y(), wr.x(), wr.y());
+        smoothAngle = hasSmooth ? (EMA_ALPHA * rawAngle + (1.0 - EMA_ALPHA) * smoothAngle) : rawAngle;
+        hasSmooth = true;
+
+        if (!isDown && smoothAngle < DOWN_ANGLE) {
+            if (downSinceMs == 0L) downSinceMs = nowMs;
+            if (nowMs - downSinceMs >= MIN_DOWN_HOLD_MS) isDown = true;
+        } else if (!isDown) {
+            downSinceMs = 0L;
+        } else if (isDown && smoothAngle > UP_ANGLE) {
             isDown = false;
+            downSinceMs = 0L;
             cb.onRep(nowMs);
         }
+
+        cb.onMetrics(smoothAngle, isDown ? "UP" : "DOWN", elIdx);
     }
 
     private void emitError(String err, long nowMs, Callback cb) {

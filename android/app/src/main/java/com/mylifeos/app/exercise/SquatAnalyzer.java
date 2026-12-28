@@ -6,21 +6,30 @@ import java.util.List;
 public class SquatAnalyzer {
     private static final float MIN_VIS = 0.5f;
     private static final long POSE_LOST_MS = 1000L;
-    private static final double DOWN_KNEE_ANGLE = 105.0;
-    private static final double UP_KNEE_ANGLE = 155.0;
+    private static final long MIN_DOWN_HOLD_MS = 150L;
+    private static final double DOWN_KNEE_ANGLE = 102.0;
+    private static final double UP_KNEE_ANGLE = 158.0;
     private static final double MAX_TORSO_LEAN_DEG = 45.0;
+    private static final double EMA_ALPHA = 0.35;
 
     private boolean isDown = false;
+    private boolean hasSmooth = false;
+    private double smoothAngle = 180.0;
+    private long downSinceMs = 0L;
     private long lowConfSinceMs = 0L;
     private long lastErrorMs = 0L;
 
     public interface Callback {
         void onRep(long nowMs);
         void onFormError(String error);
+        void onMetrics(double angleDeg, String phase, int jointIndex);
     }
 
     public void reset() {
         isDown = false;
+        hasSmooth = false;
+        smoothAngle = 180.0;
+        downSinceMs = 0L;
         lowConfSinceMs = 0L;
         lastErrorMs = 0L;
     }
@@ -31,9 +40,10 @@ public class SquatAnalyzer {
         boolean useLeft = avgVis(lm, PoseKeypointConstants.LEFT_HIP, PoseKeypointConstants.LEFT_KNEE, PoseKeypointConstants.LEFT_ANKLE)
             >= avgVis(lm, PoseKeypointConstants.RIGHT_HIP, PoseKeypointConstants.RIGHT_KNEE, PoseKeypointConstants.RIGHT_ANKLE);
 
+        int kneeIdx = useLeft ? PoseKeypointConstants.LEFT_KNEE : PoseKeypointConstants.RIGHT_KNEE;
         NormalizedLandmark sh = lm.get(useLeft ? PoseKeypointConstants.LEFT_SHOULDER : PoseKeypointConstants.RIGHT_SHOULDER);
         NormalizedLandmark hip = lm.get(useLeft ? PoseKeypointConstants.LEFT_HIP : PoseKeypointConstants.RIGHT_HIP);
-        NormalizedLandmark knee = lm.get(useLeft ? PoseKeypointConstants.LEFT_KNEE : PoseKeypointConstants.RIGHT_KNEE);
+        NormalizedLandmark knee = lm.get(kneeIdx);
         NormalizedLandmark ank = lm.get(useLeft ? PoseKeypointConstants.LEFT_ANKLE : PoseKeypointConstants.RIGHT_ANKLE);
 
         if (minVis(sh, hip, knee, ank) < MIN_VIS) {
@@ -43,7 +53,6 @@ public class SquatAnalyzer {
         }
         lowConfSinceMs = 0L;
 
-        // Torso angle from vertical (hip -> shoulder vs straight up (0, -1))
         double tx = sh.x() - hip.x();
         double ty = sh.y() - hip.y();
         double leanDeg = PushupAnalyzer.angleDeg(hip.x(), hip.y() - 1.0, hip.x(), hip.y(), hip.x() + tx, hip.y() + ty);
@@ -51,13 +60,22 @@ public class SquatAnalyzer {
             emitError("lean_forward", nowMs, cb);
         }
 
-        double kneeAngle = PushupAnalyzer.angleDeg(hip.x(), hip.y(), knee.x(), knee.y(), ank.x(), ank.y());
-        if (!isDown && kneeAngle < DOWN_KNEE_ANGLE) {
-            isDown = true;
-        } else if (isDown && kneeAngle > UP_KNEE_ANGLE) {
+        double rawAngle = PushupAnalyzer.angleDeg(hip.x(), hip.y(), knee.x(), knee.y(), ank.x(), ank.y());
+        smoothAngle = hasSmooth ? (EMA_ALPHA * rawAngle + (1.0 - EMA_ALPHA) * smoothAngle) : rawAngle;
+        hasSmooth = true;
+
+        if (!isDown && smoothAngle < DOWN_KNEE_ANGLE) {
+            if (downSinceMs == 0L) downSinceMs = nowMs;
+            if (nowMs - downSinceMs >= MIN_DOWN_HOLD_MS) isDown = true;
+        } else if (!isDown) {
+            downSinceMs = 0L;
+        } else if (isDown && smoothAngle > UP_KNEE_ANGLE) {
             isDown = false;
+            downSinceMs = 0L;
             cb.onRep(nowMs);
         }
+
+        cb.onMetrics(smoothAngle, isDown ? "UP" : "DOWN", kneeIdx);
     }
 
     private void emitError(String err, long nowMs, Callback cb) {

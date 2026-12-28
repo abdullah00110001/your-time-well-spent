@@ -7,8 +7,10 @@ public class JumpingJackAnalyzer {
     private static final float MIN_VIS = 0.5f;
     private static final long ANKLE_LOST_MS = 2000L;
     private static final long POSE_LOST_MS = 1000L;
+    private static final long MIN_OPEN_HOLD_MS = 120L;
 
     private boolean isOpen = false;
+    private long openSinceMs = 0L;
     private long lowConfSinceMs = 0L;
     private long anklesLostSinceMs = 0L;
     private long lastErrorMs = 0L;
@@ -16,10 +18,12 @@ public class JumpingJackAnalyzer {
     public interface Callback {
         void onRep(long nowMs);
         void onFormError(String error);
+        void onMetrics(double angleDeg, String phase, int jointIndex);
     }
 
     public void reset() {
         isOpen = false;
+        openSinceMs = 0L;
         lowConfSinceMs = 0L;
         anklesLostSinceMs = 0L;
         lastErrorMs = 0L;
@@ -58,11 +62,18 @@ public class JumpingJackAnalyzer {
         boolean legsClosed = ankleWidth < 1.15 * shoulderWidth;
 
         if (!isOpen && wristsUp && legsOpen) {
-            isOpen = true;
+            if (openSinceMs == 0L) openSinceMs = nowMs;
+            if (nowMs - openSinceMs >= MIN_OPEN_HOLD_MS) isOpen = true;
+        } else if (!isOpen) {
+            openSinceMs = 0L;
         } else if (isOpen && wristsDown && legsClosed) {
             isOpen = false;
+            openSinceMs = 0L;
             cb.onRep(nowMs);
         }
+
+        double ratioDeg = Math.min(180.0, (ankleWidth / shoulderWidth) * 60.0);
+        cb.onMetrics(ratioDeg, isOpen ? "CLOSE" : "OPEN", PoseKeypointConstants.NOSE);
     }
 
     private void emitError(String err, long nowMs, Callback cb) {
