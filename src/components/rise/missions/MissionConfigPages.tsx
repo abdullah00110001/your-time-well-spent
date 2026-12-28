@@ -31,7 +31,7 @@ export interface MissionConfig {
 /** Maximum reference photos a Photo mission can register. */
 export const MAX_PHOTOS = 20;
 interface Props { missionId: string; value: MissionConfig; onSave: (cfg: MissionConfig) => void; onClose: () => void }
-const titles: Record<MissionKind, string> = { math: 'Math', shake: 'Shake', steps: 'Steps', squats: 'Squats', squat: 'Squats (AI)', pushup: 'Push-ups (AI)', jumpingjack: 'Jumping Jacks (AI)', qr: 'QR / Barcode', photo: 'Photo', typing: 'Typing' };
+const titles: Record<MissionKind, string> = { math: 'Math', shake: 'Shake', steps: 'Steps', squats: 'Squats (AI)', squat: 'Squats (AI)', pushup: 'Push-ups (AI)', jumpingjack: 'Jumping Jacks (AI)', qr: 'QR / Barcode', photo: 'Photo', typing: 'Typing' };
 const phrases = ['Keep shining', 'I am ready for today', 'Rise and conquer', 'Every morning is a fresh start', 'Bismillah', 'Alhamdulillah for today', 'Make today count', 'I choose to be productive', 'بسم الله الرحمن الرحيم', 'Today I will give my best'];
 const inputClass = 'w-full min-w-0 rounded-lg border border-border bg-muted px-3 py-3 text-sm text-foreground outline-none focus:border-primary';
 
@@ -114,7 +114,7 @@ function MissionSetup({ kind, value, onSave, onClose }: Props & { kind: MissionK
     } catch (error) { if (alive.current && !/cancel/i.test(String(error))) toast.error('Camera unavailable. Check camera permission and try again.'); }
     finally { if (alive.current) setBusy(false); }
   };
-  const headline = kind === 'math' ? `${cfg.count} ${cfg.count === 1 ? 'problem' : 'problems'}` : kind === 'shake' ? `${totalShakes} shakes` : kind === 'steps' ? `${totalSteps} steps` : kind === 'squats' ? `${totalSquats} squats` : kind === 'typing' ? cfg.typingPhrase || phrases[0] : kind === 'photo' ? 'Your morning spot' : cfg.targetBarcode ? 'Code registered' : 'Find your morning code';
+  const headline = kind === 'math' ? `${cfg.count} ${cfg.count === 1 ? 'problem' : 'problems'}` : kind === 'shake' ? `${totalShakes} shakes` : kind === 'steps' ? `${totalSteps} steps` : (kind === 'squats' || kind === 'squat') ? `${totalSquats} AI squats` : kind === 'pushup' ? `${totalSquats} AI push-ups` : kind === 'jumpingjack' ? `${totalSquats} jumping jacks` : kind === 'typing' ? cfg.typingPhrase || phrases[0] : kind === 'photo' ? 'Your morning spot' : cfg.targetBarcode ? 'Code registered' : 'Find your morning code';
   const a = cfg.difficulty === 'easy' ? 4 + example % 5 : cfg.difficulty === 'hard' ? 7 + example % 4 : 24 + example % 20;
   const b = cfg.difficulty === 'easy' ? 3 : cfg.difficulty === 'hard' ? 8 : 17;
   const per = cfg.difficulty === 'easy' ? 120 : cfg.difficulty === 'hard' ? 30 : 60;
@@ -131,7 +131,7 @@ function MissionSetup({ kind, value, onSave, onClose }: Props & { kind: MissionK
       {kind === 'math' && <MathMission difficulty={cfg.difficulty} requiredSolves={cfg.count} perProblemSeconds={per} onComplete={finished} />}
       {kind === 'shake' && <ShakeMission requiredShakes={totalShakes} onComplete={finished} />}
       {kind === 'steps' && <StepMission requiredSteps={totalSteps} onComplete={finished} />}
-      {kind === 'squats' && <SquatsMission requiredSquats={totalSquats} onComplete={finished} />}
+      {kind === 'squats' && <ExerciseMission type="squat" target={totalSquats} onComplete={finished} />}
       {kind === 'squat' && <ExerciseMission type="squat" target={totalSquats} onComplete={finished} />}
       {kind === 'pushup' && <ExerciseMission type="pushup" target={totalSquats} onComplete={finished} />}
       {kind === 'jumpingjack' && <ExerciseMission type="jumpingjack" target={totalSquats} onComplete={finished} />}
@@ -145,6 +145,7 @@ function MissionSetup({ kind, value, onSave, onClose }: Props & { kind: MissionK
     </div> : <>
       <main className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 pb-6">
         {kind === 'photo' ? <section className="py-5">
+          {(cfg.photos?.length ?? 0) === 0 && <MissionStage kind="photo" headline="Your morning spot" sub="Add a reference photo to match when your alarm rings" className="pb-4 pt-1" />}
           <div className="grid grid-cols-3 gap-2">
             {(cfg.photos ?? []).map((photo, index) => (
               <div key={index} className="relative aspect-square overflow-hidden rounded-lg border border-border bg-muted">
@@ -161,10 +162,10 @@ function MissionSetup({ kind, value, onSave, onClose }: Props & { kind: MissionK
           </div>
           <p className="mt-3 text-center text-sm font-semibold">{(cfg.photos?.length ?? 0) ? `${cfg.photos!.length} of ${MAX_PHOTOS} reference photos` : 'No reference photos yet'}</p>
           <label htmlFor="mission-location" className="mb-2 mt-5 block text-sm font-bold">Location name</label><input id="mission-location" className={inputClass} value={cfg.photoLocation || ''} onChange={e => patch({ photoLocation: e.target.value })} placeholder="Bathroom sink" />
-        </section> : <MissionStage kind={kind} target={kind === 'steps' ? totalSteps : kind === 'squats' ? totalSquats : totalShakes} headline={headline} sub={kind === 'math' ? `${per} seconds per problem` : kind === 'typing' ? `${cfg.count} ${cfg.count === 1 ? 'repetition' : 'repetitions'}` : undefined}>
+        </section> : <MissionStage kind={kind} target={kind === 'steps' ? totalSteps : (kind === 'squats' || kind === 'squat' || kind === 'pushup' || kind === 'jumpingjack') ? totalSquats : totalShakes} headline={headline} sub={kind === 'math' ? `${per} seconds per problem` : kind === 'typing' ? `${cfg.count} ${cfg.count === 1 ? 'repetition' : 'repetitions'}` : (kind === 'squats' || kind === 'squat' || kind === 'pushup' || kind === 'jumpingjack') ? 'Camera AI pose tracking' : undefined}>
           {kind === 'math' && <div className="w-full border-b border-border pb-5 text-center"><p className="text-xs font-bold uppercase text-muted-foreground">Morning warm-up</p><p className="my-4 text-4xl font-black tabular-nums">{a} {cfg.difficulty === 'hard' ? '×' : '+'} {b} <span className="text-primary">= ?</span></p><Button variant="ghost" size="sm" onClick={() => setExample(n => n + 1)}><RefreshCw className="mr-2 h-4 w-4" />New example</Button></div>}
         </MissionStage>}
-        {(kind === 'math' || kind === 'shake' || kind === 'steps' || kind === 'squats') && <DifficultyPicker value={cfg.difficulty} onChange={difficulty => patch({ difficulty, count: Math.min(cfg.count, maxCount(kind, difficulty)) })} labels={kind === 'math' ? ['Addition', 'Mixed sums', 'Multiply'] : kind === 'steps' ? ['10 / round', '20 / round', '40 / round'] : ['5 / round', '10 / round', '15 / round']} />}
+        {(kind === 'math' || kind === 'shake' || kind === 'steps' || kind === 'squats' || kind === 'squat' || kind === 'pushup' || kind === 'jumpingjack') && <DifficultyPicker value={cfg.difficulty} onChange={difficulty => patch({ difficulty, count: Math.min(cfg.count, maxCount(kind, difficulty)) })} labels={kind === 'math' ? ['Addition', 'Mixed sums', 'Multiply'] : kind === 'steps' ? ['10 / round', '20 / round', '40 / round'] : ['5 / round', '10 / round', '15 / round']} />}
         {kind !== 'qr' && kind !== 'photo' && <CountPicker value={cfg.count} max={maxCount(kind, cfg.difficulty)} onChange={count => patch({ count })} label={kind === 'math' ? 'Problems' : kind === 'typing' ? 'Repetitions' : 'Rounds'} />}
         {kind === 'steps' && <div className="mt-3 flex items-center justify-between border-t border-border py-4"><span className="text-sm text-muted-foreground">Walking target</span><span className="text-lg font-black text-primary">{totalSteps} steps</span></div>}
         {kind === 'shake' && <div className="mt-3 flex items-center justify-between border-t border-border py-4"><span className="text-sm text-muted-foreground">Movement target</span><span className="text-lg font-black text-primary">{totalShakes} shakes</span></div>}

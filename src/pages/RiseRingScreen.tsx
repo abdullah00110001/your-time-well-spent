@@ -493,9 +493,10 @@ export default function RiseRingScreen() {
           />
         )}
         {missionType === 'squats' && (
-          <SquatsMission
+          <ExerciseMission
+            type="squat"
+            target={requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium')}
             onComplete={handleMissionComplete}
-            requiredSquats={requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium')}
           />
         )}
         {missionType === 'steps' && (
