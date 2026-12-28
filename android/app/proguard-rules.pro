@@ -95,3 +95,23 @@
 -dontwarn autovalue.shaded.com.squareup.javapoet.**
 -dontwarn com.google.auto.value.**
 -dontwarn com.google.auto.**
+
+# ── MediaPipe Tasks Vision & Protobuf Lite (fixes release crash: Field platform_ not found) ──
+-keep class com.google.mediapipe.** { *; }
+-keepclassmembers class com.google.mediapipe.** { *; }
+-keep class com.google.protobuf.** { *; }
+-keepclassmembers class com.google.protobuf.** { *; }
+-keep class * extends com.google.protobuf.GeneratedMessageLite { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    <fields>;
+    <methods>;
+}
+-keep class com.google.common.util.concurrent.** { *; }
+-dontwarn com.google.mediapipe.**
+-dontwarn com.google.protobuf.**
+-dontwarn com.google.common.**
+
+# ── Exercise Detector & Rise Native ──
+-keep class com.mylifeos.app.exercise.** { *; }
+-keep class com.mylifeos.app.rise.** { *; }
+

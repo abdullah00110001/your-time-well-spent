@@ -57,6 +57,8 @@ export function ExerciseMission({ type, target, onComplete, standalone = false }
   const slotRef = useRef<HTMLDivElement | null>(null);
   const hintTimerRef = useRef<number | null>(null);
   const doneRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
 
   const syncBounds = () => {
     const el = slotRef.current;
@@ -119,7 +121,7 @@ export function ExerciseMission({ type, target, onComplete, standalone = false }
           durationMs: data.durationMs,
         });
         window.setTimeout(() => {
-          onComplete({ count: data.count, durationMs: data.durationMs, formScore: data.formScore, skipped: false });
+          onCompleteRef.current({ count: data.count, durationMs: data.durationMs, formScore: data.formScore, skipped: false });
         }, 450);
       }));
 
@@ -144,7 +146,7 @@ export function ExerciseMission({ type, target, onComplete, standalone = false }
       unsubs.forEach((fn) => fn());
       void stopExercise();
     };
-  }, [type, target, bn, onComplete]);
+  }, [type, target, bn]);
 
   const handleToggleVoice = async () => {
     const next = !voiceOn;

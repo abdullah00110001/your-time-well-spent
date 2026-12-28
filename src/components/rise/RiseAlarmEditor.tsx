@@ -211,9 +211,9 @@ export function RiseAlarmEditor({
   }, [open, initialData?.id]);
 
   useEffect(() => {
-    if (open) {
-      saveEditorDraft(alarm);
-    }
+    if (!open) return;
+    const t = window.setTimeout(() => saveEditorDraft(alarm), 300);
+    return () => window.clearTimeout(t);
   }, [open, alarm]);
 
   useEffect(() => {
@@ -491,10 +491,10 @@ export function RiseAlarmEditor({
           side="bottom"
           data-rise-editor-host
           onEscapeKeyDown={(e) => { if (missionConfigOpen || showTimePicker || showRingtonePicker) { e.preventDefault(); setMissionConfigOpen(false); setShowTimePicker(false); setShowRingtonePicker(false); } }}
-          className="h-[100dvh] max-h-[100dvh] w-full p-0 border-0 rounded-none flex flex-col gap-0 [&>button]:hidden data-[state=open]:animate-none transform-none bg-background text-foreground sm:max-w-md sm:mx-auto sm:rounded-t-3xl sm:h-[95vh] sm:max-h-[95vh]"
+          className="h-[100dvh] max-h-[100dvh] w-full p-0 border-0 rounded-none flex flex-col gap-0 [&>button]:hidden !animate-none !transition-none !duration-0 transform-none bg-background text-foreground sm:max-w-md sm:mx-auto sm:rounded-t-3xl sm:h-[95vh] sm:max-h-[95vh]"
         >
           {/* Header */}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0 pt-[max(env(safe-area-inset-top),0.75rem)] bg-background/95 backdrop-blur-sm sticky top-0 z-10">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0 pt-[max(env(safe-area-inset-top),0.75rem)] bg-background sticky top-0 z-10">
             <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full h-10 w-10">
               <X className="h-5 w-5" />
             </Button>
@@ -816,7 +816,7 @@ export function RiseAlarmEditor({
           </div>
 
           {/* Save bar */}
-          <div className="shrink-0 border-t border-border bg-background/95 backdrop-blur-sm px-4 py-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] sticky bottom-0">
+          <div className="shrink-0 border-t border-border bg-background px-4 py-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] sticky bottom-0">
             <Button
               onClick={handleSave}
               disabled={isSaving}

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
@@ -370,7 +371,16 @@ public class ExerciseDetector {
             return;
         }
         try {
-            Bitmap bitmap = imageProxy.toBitmap();
+            Bitmap rawBitmap = imageProxy.toBitmap();
+            int rotation = imageProxy.getImageInfo().getRotationDegrees();
+            Bitmap bitmap = rawBitmap;
+            if (rotation != 0 || useFrontCamera) {
+                Matrix matrix = new Matrix();
+                if (rotation != 0) matrix.postRotate(rotation);
+                if (useFrontCamera) matrix.postScale(-1f, 1f);
+                bitmap = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.getWidth(), rawBitmap.getHeight(), matrix, true);
+                if (bitmap != rawBitmap) rawBitmap.recycle();
+            }
             long nowMs = System.currentTimeMillis();
             if (nowMs - lastBrightnessCheckMs > 1200L) {
                 lastBrightnessCheckMs = nowMs;

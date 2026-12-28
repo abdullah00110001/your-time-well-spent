@@ -364,8 +364,8 @@ export default function RisePage() {
   // Commit press: send a light up the meridian, then open the editor.
   const handleCommit = () => {
     setRailSweep(true);
-    window.setTimeout(() => setRailSweep(false), 620);
-    window.setTimeout(() => handleCreateAlarm(), 220);
+    handleCreateAlarm();
+    window.setTimeout(() => setRailSweep(false), 420);
   };
 
 
