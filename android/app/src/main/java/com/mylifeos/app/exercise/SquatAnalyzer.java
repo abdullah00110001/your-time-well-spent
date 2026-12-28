@@ -6,8 +6,8 @@ import java.util.List;
 public class SquatAnalyzer {
     private static final float MIN_VIS = 0.5f;
     private static final long POSE_LOST_MS = 1000L;
-    private static final double DOWN_KNEE_ANGLE = 100.0;
-    private static final double UP_KNEE_ANGLE = 160.0;
+    private static final double DOWN_KNEE_ANGLE = 105.0;
+    private static final double UP_KNEE_ANGLE = 155.0;
     private static final double MAX_TORSO_LEAN_DEG = 45.0;
 
     private boolean isDown = false;

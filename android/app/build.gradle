@@ -8,6 +8,7 @@ android {
     aaptOptions {
         noCompress "tflite"
         noCompress "lite"
+        noCompress "task"
     }
     defaultConfig {
         applicationId "com.mylifeosv2.app"

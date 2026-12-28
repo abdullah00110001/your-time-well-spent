@@ -36,7 +36,7 @@ const phrases = ['Keep shining', 'I am ready for today', 'Rise and conquer', 'Ev
 const inputClass = 'w-full min-w-0 rounded-lg border border-border bg-muted px-3 py-3 text-sm text-foreground outline-none focus:border-primary';
 
 export function MissionConfigRouter(props: Props) {
-  const alias = props.missionId === 'barcode' ? 'qr' : props.missionId === 'walking' ? 'steps' : (props.missionId === 'squat' || props.missionId === 'squats') ? 'squats' : props.missionId;
+  const alias = props.missionId === 'barcode' ? 'qr' : props.missionId === 'walking' ? 'steps' : props.missionId;
   if (!(alias in titles)) return null;
   return createPortal(<MissionSetup key={alias} {...props} kind={alias as MissionKind} />, document.querySelector('[data-rise-editor-host]') ?? document.body);
 }

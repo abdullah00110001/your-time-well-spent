@@ -485,14 +485,14 @@ export default function RiseRingScreen() {
             difficulty={cfg?.difficulty ?? 'easy'}
           />
         )}
-                {(missionType === 'pushup' || missionType === 'jumpingjack') && (
+                {(missionType === 'pushup' || missionType === 'jumpingjack' || missionType === 'squat') && (
           <ExerciseMission
             type={missionType}
             target={requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium')}
             onComplete={handleMissionComplete}
           />
         )}
-        {(missionType === 'squats' || missionType === 'squat') && (
+        {missionType === 'squats' && (
           <SquatsMission
             onComplete={handleMissionComplete}
             requiredSquats={requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium')}

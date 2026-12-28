@@ -6,8 +6,8 @@ import java.util.List;
 public class PushupAnalyzer {
     private static final float MIN_VIS = 0.5f;
     private static final long POSE_LOST_MS = 1000L;
-    private static final double DOWN_ANGLE = 90.0;
-    private static final double UP_ANGLE = 160.0;
+    private static final double DOWN_ANGLE = 95.0;
+    private static final double UP_ANGLE = 155.0;
     private static final double HIP_DEVIATION_MAX = 0.15;
 
     private boolean isDown = false;

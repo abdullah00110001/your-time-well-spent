@@ -1,34 +1,51 @@
 package com.mylifeos.app.plugins;
 
 import android.Manifest;
-import android.content.pm.PackageManager;
-
-import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import com.mylifeos.app.exercise.ExerciseDetector;
 
-@CapacitorPlugin(name = "ExerciseDetectorPlugin")
+@CapacitorPlugin(
+    name = "ExerciseDetectorPlugin",
+    permissions = {
+        @Permission(alias = "camera", strings = { Manifest.permission.CAMERA })
+    }
+)
 public class ExerciseDetectorPlugin extends Plugin {
     private ExerciseDetector detector;
 
     @PluginMethod
     public void startExercise(PluginCall call) {
-        String type = call.getString("type", "squat");
-        Integer target = call.getInt("target", 10);
-
-        if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED) {
-            call.reject("Camera permission denied", "CAMERA_DENIED");
+        if (getPermissionState("camera") != PermissionState.GRANTED) {
+            requestPermissionForAlias("camera", call, "cameraPermissionCallback");
             return;
         }
+        launchDetector(call);
+    }
+
+    @PermissionCallback
+    private void cameraPermissionCallback(PluginCall call) {
+        if (getPermissionState("camera") == PermissionState.GRANTED) {
+            launchDetector(call);
+        } else {
+            call.reject("Camera permission denied. Please allow camera access in settings.", "CAMERA_DENIED");
+        }
+    }
+
+    private void launchDetector(PluginCall call) {
+        String type = call.getString("type", "squat");
+        Integer target = call.getInt("target", 10);
+        final int safeTarget = target != null ? Math.max(1, target) : 10;
 
         if (detector == null) {
-            detector = new ExerciseDetector(getContext(), getActivity(), new ExerciseDetector.Listener() {
+            detector = new ExerciseDetector(getContext(), getActivity(), getActivity(), new ExerciseDetector.Listener() {
                 @Override
                 public void onPoseReady() {
                     notifyListeners("onPoseReady", new JSObject());
@@ -72,11 +89,11 @@ public class ExerciseDetectorPlugin extends Plugin {
         }
 
         getActivity().runOnUiThread(() -> {
-            detector.start(type, target != null ? target : 10);
+            detector.start(type, safeTarget);
             JSObject ret = new JSObject();
             ret.put("started", true);
             ret.put("type", type);
-            ret.put("target", target != null ? target : 10);
+            ret.put("target", safeTarget);
             call.resolve(ret);
         });
     }
