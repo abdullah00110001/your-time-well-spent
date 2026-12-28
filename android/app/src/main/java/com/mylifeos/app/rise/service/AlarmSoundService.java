@@ -40,8 +40,6 @@ public class AlarmSoundService extends Service {
     private static final String KEY_SOUND_URI  = "rise_sound_uri";
 
     public static volatile boolean isRunning = false;
-        activeInstance = null;
-        duckFactor = 1.0f;
     private static volatile AlarmSoundService activeInstance = null;
     private volatile float duckFactor = 1.0f;
     private volatile float baseVolume = 1.0f;
@@ -557,6 +555,8 @@ public class AlarmSoundService extends Service {
     public void onDestroy() {
         super.onDestroy();
         isRunning = false;
+        activeInstance = null;
+        duckFactor = 1.0f;
         Log.d(TAG, "onDestroy — cleaning up");
 
         if (recoveryRunnable != null) recoveryHandler.removeCallbacks(recoveryRunnable);
