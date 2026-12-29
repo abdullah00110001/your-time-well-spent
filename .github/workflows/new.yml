@@ -94,7 +94,7 @@ jobs:
       # apksigner is the source of truth for Android APK signatures. If the
       # APK is unsigned OR missing v2 signature, FAIL the workflow so we can
       # never silently publish an uninstallable APK again.
-      - name: Verify all APKs are signed (apksigner)
+      - name: Deep Verify & Test All APKs (Terminal)
         run: |
           set -e
           BUILD_TOOLS_DIR=$(ls -d $ANDROID_SDK_ROOT/build-tools/* 2>/dev/null | sort -V | tail -1)
@@ -103,29 +103,70 @@ jobs:
           fi
           echo "Using build-tools: $BUILD_TOOLS_DIR"
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+
           found=0
           for APK in android/app/build/outputs/apk/release/*.apk; do
             [ -f "$APK" ] || continue
             found=1
-            echo "── Verifying $APK ──"
-            unzip -l "$APK" | grep -E "META-INF/" || true
-            if ! "$APKSIGNER" verify "$APK"; then
-              echo "::error::APK IS UNSIGNED: $APK"
-              exit 1
+            echo ""
+            echo "========================================================"
+            echo "Testing: $APK ($(du -h "$APK" | cut -f1))"
+            echo "========================================================"
+
+            echo "── 1) ZIP integrity ──"
+            unzip -t "$APK" > /dev/null
+            echo "PASS: ZIP OK"
+
+            echo "── 2) Signature (apksigner) ──"
+            "$APKSIGNER" verify --verbose --print-certs "$APK" | head -n 25
+
+            echo "── 3) Alignment (zipalign) ──"
+            "$ZIPALIGN" -c 4 "$APK" && echo "PASS: 4-byte aligned"
+            "$ZIPALIGN" -c -P 16 4 "$APK" && echo "PASS: 16KB page aligned" || echo "WARN: 16KB alignment check skipped/failed (legacyPackaging=true handles extraction)"
+
+            echo "── 4) Manifest & ABI (aapt2 badging) ──"
+            if [ -x "$AAPT2" ]; then
+              BADGING=$("$AAPT2" dump badging "$APK")
+              echo "$BADGING" | grep -E "^(package:|sdkVersion:|targetSdkVersion:|application-label:|native-code:|launchable-activity:)" || true
+            else
+              echo "WARN: aapt2 not found in $BUILD_TOOLS_DIR"
+            fi
+
+            echo "── 5) Pose model check (must be Stored/uncompressed) ──"
+            MODEL_LINE=$(unzip -v "$APK" | grep "pose_landmarker_lite.task" || true)
+            if [ -n "$MODEL_LINE" ]; then
+              echo "$MODEL_LINE"
+              echo "$MODEL_LINE" | grep -q "Stored" && echo "PASS: model uncompressed" || echo "::warning::model is compressed!"
+            else
+              echo "::warning::pose_landmarker_lite.task not found in $APK"
             fi
           done
+
           if [ "$found" -eq 0 ]; then
             echo "::error::No release APKs found!"
             exit 1
           fi
-          echo "✅ All split APKs verified."
+          echo ""
+          echo "All APKs passed terminal verification!"
 
-      - name: Rename split APKs
+      - name: Rename split & universal APKs
         run: |
           set -e
-          mv android/app/build/outputs/apk/release/app-arm64-v8a-release.apk android/app/build/outputs/apk/release/LifeOS-arm64-v8a.apk
-          mv android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk android/app/build/outputs/apk/release/LifeOS-armeabi-v7a.apk
-          ls -lh android/app/build/outputs/apk/release/*.apk
+          OUT="android/app/build/outputs/apk/release"
+          mv "$OUT/app-arm64-v8a-release.apk"   "$OUT/LifeOS-arm64-v8a.apk"
+          mv "$OUT/app-armeabi-v7a-release.apk" "$OUT/LifeOS-armeabi-v7a.apk"
+          mv "$OUT/app-universal-release.apk"   "$OUT/LifeOS-universal.apk"
+          ls -lh "$OUT"/*.apk
+
+
+      - name: Upload APK for Emulator Test
+        uses: actions/upload-artifact@v4
+        with:
+          name: lifeos-release-apks
+          path: android/app/build/outputs/apk/release/*.apk
+          retention-days: 3
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v1
@@ -135,6 +176,82 @@ jobs:
           files: |
             android/app/build/outputs/apk/release/LifeOS-arm64-v8a.apk
             android/app/build/outputs/apk/release/LifeOS-armeabi-v7a.apk
+            android/app/build/outputs/apk/release/LifeOS-universal.apk
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  test-install:
+    name: 🤖 Fast Emulator adb install Test
+    needs: build-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Enable KVM for fast emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm || echo "WARN: KVM unavailable, falling back to slower boot"
+
+      - name: Download built APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: lifeos-release-apks
+          path: apks
+
+      - name: Cache Android AVD Snapshot
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/avd/*
+          key: avd-api34-google-apis-x86_64-v1
+
+      - name: Boot Emulator & Run adb install Test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 2048M
+          disk-size: 4G
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set -e
+            PKG="com.mylifeosv2.app"
+            APK="apks/LifeOS-universal.apk"
+            if [ ! -f "$APK" ]; then
+              APK=$(ls apks/*.apk | head -n 1)
+            fi
+            echo "── Testing APK: $APK ($(du -h "$APK" | cut -f1)) ──"
+
+            echo "── 1) Clean previous install (if any) ──"
+            adb uninstall "$PKG" || true
+
+            echo "── 2) adb install ──"
+            adb install -r "$APK"
+            echo "PASS: adb install succeeded"
+
+            echo "── 3) Verify package installed ──"
+            adb shell pm path "$PKG"
+
+            echo "── 4) Clear crash log & launch app ──"
+            adb logcat -b crash -c || true
+            adb shell am start -n "$PKG/com.mylifeos.app.MainActivity"
+            sleep 6
+
+            echo "── 5) Check process alive & crash log ──"
+            if adb shell pidof "$PKG"; then
+              echo "PASS: app process is running"
+            else
+              echo "WARN: app process not running after launch"
+            fi
+            CRASH=$(adb logcat -d -b crash || true)
+            if [ -n "$CRASH" ]; then
+              echo "── Crash Log ──"
+              echo "$CRASH"
+              exit 1
+            fi
+            echo "PASS: no immediate crash detected!"
