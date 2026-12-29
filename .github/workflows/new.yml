@@ -206,6 +206,50 @@ jobs:
           path: ~/.android/avd/*
           key: avd-api34-google-apis-x86_64-v1
 
+      - name: Write emulator test script
+        run: |
+          cat <<'EOF' > /tmp/test-apk.sh
+          #!/usr/bin/env bash
+          set -e
+          PKG="com.mylifeosv2.app"
+          APK="apks/LifeOS-universal.apk"
+          if [ ! -f "$APK" ]; then
+            APK=$(ls apks/*.apk | head -n 1)
+          fi
+          echo "── Testing APK: $APK ($(du -h "$APK" | cut -f1)) ──"
+
+          echo "── 1) Clean previous install (if any) ──"
+          adb uninstall "$PKG" || true
+
+          echo "── 2) adb install ──"
+          adb install -r "$APK"
+          echo "PASS: adb install succeeded"
+
+          echo "── 3) Verify package installed ──"
+          adb shell pm path "$PKG"
+
+          echo "── 4) Clear crash log & launch app ──"
+          adb logcat -b crash -c || true
+          adb shell am start -n "$PKG/com.mylifeos.app.MainActivity"
+          sleep 6
+
+          echo "── 5) Check process alive & crash log ──"
+          if adb shell pidof "$PKG"; then
+            echo "PASS: app process is running"
+          else
+            echo "WARN: app process not running after launch"
+          fi
+          CRASH=$(adb logcat -d -b crash || true)
+          if [ -n "$CRASH" ]; then
+            echo "── Crash Log ──"
+            echo "$CRASH"
+            exit 1
+          fi
+          echo "PASS: no immediate crash detected!"
+          EOF
+          sed -i 's/^          //' /tmp/test-apk.sh
+          chmod +x /tmp/test-apk.sh
+
       - name: Boot Emulator & Run adb install Test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -218,40 +262,4 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: |
-            set -e
-            PKG="com.mylifeosv2.app"
-            APK="apks/LifeOS-universal.apk"
-            if [ ! -f "$APK" ]; then
-              APK=$(ls apks/*.apk | head -n 1)
-            fi
-            echo "── Testing APK: $APK ($(du -h "$APK" | cut -f1)) ──"
-
-            echo "── 1) Clean previous install (if any) ──"
-            adb uninstall "$PKG" || true
-
-            echo "── 2) adb install ──"
-            adb install -r "$APK"
-            echo "PASS: adb install succeeded"
-
-            echo "── 3) Verify package installed ──"
-            adb shell pm path "$PKG"
-
-            echo "── 4) Clear crash log & launch app ──"
-            adb logcat -b crash -c || true
-            adb shell am start -n "$PKG/com.mylifeos.app.MainActivity"
-            sleep 6
-
-            echo "── 5) Check process alive & crash log ──"
-            if adb shell pidof "$PKG"; then
-              echo "PASS: app process is running"
-            else
-              echo "WARN: app process not running after launch"
-            fi
-            CRASH=$(adb logcat -d -b crash || true)
-            if [ -n "$CRASH" ]; then
-              echo "── Crash Log ──"
-              echo "$CRASH"
-              exit 1
-            fi
-            echo "PASS: no immediate crash detected!"
+          script: bash /tmp/test-apk.sh
