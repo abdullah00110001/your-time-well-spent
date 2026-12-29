@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowRight, Check, Clipboard, Compass, FileImage, MessageSquare, MousePointer2, PanelsTopLeft, Plan, Send, Sparkles, WandSparkles } from 'lucide-react';
+import { ArrowDown, ArrowRight, Check, Clipboard, Compass, FileImage, MessageSquare, MousePointer2, PanelsTopLeft, Send, Sparkles, WandSparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 

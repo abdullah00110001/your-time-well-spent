@@ -127,7 +127,7 @@ export function ExerciseMission({ type, target, onComplete, standalone = false }
 
       const res = await startExercise(type, target);
       if (!active) return;
-      if (!res.ok) {
+      if (res.ok === false) {
         setErrorCode(res.code);
         setErrorText(res.message);
         return;
