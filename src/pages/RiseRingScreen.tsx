@@ -360,13 +360,32 @@ export default function RiseRingScreen() {
           color: 'from-emerald-500/20 to-teal-500/20 text-emerald-400 border-emerald-500/30',
         };
       }
-            case 'squats': {
+      case 'squats':
+      case 'squat': {
         const sq = requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium');
         return {
           title: 'Squat Challenge',
           desc: `${sq} squats (${cfg?.difficulty ?? 'medium'})`,
-          icon: Footprints,
+          icon: Flame,
           color: 'from-amber-500/20 to-yellow-500/20 text-amber-400 border-amber-500/30',
+        };
+      }
+      case 'pushup': {
+        const reps = requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium');
+        return {
+          title: 'Push-up Challenge',
+          desc: `${reps} push-ups (${cfg?.difficulty ?? 'medium'})`,
+          icon: Flame,
+          color: 'from-orange-500/20 to-red-500/20 text-orange-400 border-orange-500/30',
+        };
+      }
+      case 'jumpingjack': {
+        const reps = requiredSquatsFor(cfg?.count ?? 3, cfg?.difficulty ?? 'medium');
+        return {
+          title: 'Jumping Jacks',
+          desc: `${reps} jumping jacks (${cfg?.difficulty ?? 'medium'})`,
+          icon: Flame,
+          color: 'from-sky-500/20 to-cyan-500/20 text-sky-400 border-sky-500/30',
         };
       }
       case 'steps': {

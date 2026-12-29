@@ -100,7 +100,16 @@ public class ExerciseDetector {
     private volatile boolean voiceEnabled = true;
     private volatile boolean countdownStarted = false;
     private volatile boolean countdownDone = false;
+    private final Object landmarkerLock = new Object();
     private volatile long lastBrightnessCheckMs = 0L;
+    private volatile long lastFrameSentMs = 0L;
+    private volatile long processingStartedMs = 0L;
+    private static final long MIN_FRAME_INTERVAL_MS = 90L;
+    private static final long PROCESSING_STALE_MS = 3000L;
+    private volatile long lastFrameSentMs = 0L;
+    private volatile long processingStartedMs = 0L;
+    private static final long MIN_FRAME_INTERVAL_MS = 90L; // ~11 fps max on CPU
+    private static final long PROCESSING_STALE_MS = 3000L;
     private volatile int frameLeft = -1, frameTop = -1, frameW = -1, frameH = -1;
 
     private final Runnable idleWatcher = new Runnable() {
@@ -224,17 +233,14 @@ public class ExerciseDetector {
         });
 
         try {
-            poseLandmarker = createLandmarker(true);
-        } catch (Throwable gpuErr) {
-            Log.w(TAG, "GPU delegate failed, falling back to CPU", gpuErr);
-            try {
-                poseLandmarker = createLandmarker(false);
-            } catch (Throwable cpuErr) {
-                Log.e(TAG, "Failed to initialize PoseLandmarker", cpuErr);
-                stop();
-                listener.onError("INIT_FAILED", cpuErr.getMessage() != null ? cpuErr.getMessage() : "Init failed");
-                return;
-            }
+            // CPU-only mode: avoids GPU/OpenGL errors on devices without GPU support
+            poseLandmarker = createLandmarker(false);
+            Log.i(TAG, "PoseLandmarker initialized on CPU delegate");
+        } catch (Throwable cpuErr) {
+            Log.e(TAG, "Failed to initialize PoseLandmarker on CPU", cpuErr);
+            stop();
+            listener.onError("INIT_FAILED", cpuErr.getMessage() != null ? cpuErr.getMessage() : "CPU init failed");
+            return;
         }
 
         bindCamera();
@@ -242,7 +248,7 @@ public class ExerciseDetector {
 
     private PoseLandmarker createLandmarker(boolean tryGpu) {
         BaseOptions.Builder baseBuilder = BaseOptions.builder().setModelAssetPath(MODEL_ASSET);
-        baseBuilder.setDelegate(tryGpu ? Delegate.GPU : Delegate.CPU);
+        baseBuilder.setDelegate(Delegate.CPU);
 
         PoseLandmarker.PoseLandmarkerOptions options = PoseLandmarker.PoseLandmarkerOptions.builder()
             .setBaseOptions(baseBuilder.build())
@@ -336,7 +342,7 @@ public class ExerciseDetector {
                 }
 
                 ImageAnalysis analysis = new ImageAnalysis.Builder()
-                    .setTargetResolution(new Size(480, 640))
+                    .setTargetResolution(new Size(320, 480))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build();
@@ -366,10 +372,21 @@ public class ExerciseDetector {
     }
 
     private void processFrame(@NonNull ImageProxy imageProxy) {
-        if (!running || poseLandmarker == null || !isProcessing.compareAndSet(false, true)) {
+        long frameNow = SystemClock.uptimeMillis();
+        if (!running || poseLandmarker == null) {
             imageProxy.close();
             return;
         }
+        if (isProcessing.get() && (frameNow - processingStartedMs) > PROCESSING_STALE_MS) {
+            Log.w(TAG, "Resetting stale processing lock after " + (frameNow - processingStartedMs) + "ms");
+            isProcessing.set(false);
+        }
+        if ((frameNow - lastFrameSentMs) < MIN_FRAME_INTERVAL_MS || !isProcessing.compareAndSet(false, true)) {
+            imageProxy.close();
+            return;
+        }
+        lastFrameSentMs = frameNow;
+        processingStartedMs = frameNow;
         try {
             Bitmap rawBitmap = imageProxy.toBitmap();
             int rotation = imageProxy.getImageInfo().getRotationDegrees();
@@ -389,7 +406,13 @@ public class ExerciseDetector {
                 listener.onLowLight(low);
             }
             MPImage mpImage = new BitmapImageBuilder(bitmap).build();
-            poseLandmarker.detectAsync(mpImage, SystemClock.uptimeMillis());
+            synchronized (landmarkerLock) {
+                if (running && poseLandmarker != null) {
+                    poseLandmarker.detectAsync(mpImage, SystemClock.uptimeMillis());
+                } else {
+                    isProcessing.set(false);
+                }
+            }
         } catch (Throwable t) {
             isProcessing.set(false);
             Log.w(TAG, "Frame processing failed", t);
@@ -418,12 +441,12 @@ public class ExerciseDetector {
     private void handlePoseResult(PoseLandmarkerResult result, MPImage input) {
         isProcessing.set(false);
         if (!running || result == null || result.landmarks() == null || result.landmarks().isEmpty()) {
-            if (overlayView != null) overlayView.setLandmarks(null, useFrontCamera);
+            if (overlayView != null) overlayView.setLandmarks(null, false);
             return;
         }
 
         List<NormalizedLandmark> lm = result.landmarks().get(0);
-        if (overlayView != null) overlayView.setLandmarks(lm, useFrontCamera);
+        if (overlayView != null) overlayView.setLandmarks(lm, false);
 
         if (state.markPoseReadyIfFirst()) {
             listener.onPoseReady();
@@ -596,13 +619,14 @@ public class ExerciseDetector {
             }
         });
 
-        try {
-            if (poseLandmarker != null) {
-                poseLandmarker.close();
-                poseLandmarker = null;
+        final PoseLandmarker toClose = poseLandmarker;
+        poseLandmarker = null;
+        if (toClose != null) {
+            try {
+                toClose.close();
+            } catch (Throwable t) {
+                Log.w(TAG, "Error closing poseLandmarker", t);
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "Error closing poseLandmarker", t);
         }
 
         if (inferenceExecutor != null) {

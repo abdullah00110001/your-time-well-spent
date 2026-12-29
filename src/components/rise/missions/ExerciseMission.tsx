@@ -99,7 +99,7 @@ export function ExerciseMission({ type, target, onComplete, standalone = false }
 
       unsubs.push(await onExerciseFormError((err, msg) => {
         if (!active) return;
-        if (err === 'MODEL_MISSING' || err === 'CAMERA_FAILED' || err === 'INIT_FAILED') {
+        if (err === 'MODEL_MISSING' || err === 'CAMERA_FAILED' || err === 'INIT_FAILED' || err === 'DETECTOR_ERROR') {
           setErrorCode(err);
           setErrorText(msg || err);
           return;
