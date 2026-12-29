@@ -106,10 +106,6 @@ public class ExerciseDetector {
     private volatile long processingStartedMs = 0L;
     private static final long MIN_FRAME_INTERVAL_MS = 90L;
     private static final long PROCESSING_STALE_MS = 3000L;
-    private volatile long lastFrameSentMs = 0L;
-    private volatile long processingStartedMs = 0L;
-    private static final long MIN_FRAME_INTERVAL_MS = 90L; // ~11 fps max on CPU
-    private static final long PROCESSING_STALE_MS = 3000L;
     private volatile int frameLeft = -1, frameTop = -1, frameW = -1, frameH = -1;
 
     private final Runnable idleWatcher = new Runnable() {
